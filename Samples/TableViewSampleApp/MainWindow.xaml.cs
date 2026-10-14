@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -31,12 +32,14 @@ public sealed partial class MainWindow : Window
         ["FileExplorer"] = typeof(FileExplorerPage),
         ["FileProperties"] = typeof(FilePropertiesPage),
         ["ColumnLifecycle"] = typeof(ColumnLifecyclePage),
+        ["ColumnReorder"] = typeof(ColumnReorderPage),
         ["Selection"] = typeof(SelectionPage),
         ["ColumnLayout"] = typeof(ColumnLayoutPage),
         ["Sort"] = typeof(SortPage),
         ["Filter"] = typeof(FilterPage),
         ["Groups"] = typeof(GroupsPage),
         ["ToolTips"] = typeof(ToolTipsPage),
+        ["ContextMenus"] = typeof(ContextMenusPage),
         ["HeadersVisibility"] = typeof(HeadersVisibilityPage),
         ["GridLinesVisibility"] = typeof(GridLinesVisibilityPage),
         ["Virtualization"] = typeof(VirtualizationPage),
@@ -45,7 +48,6 @@ public sealed partial class MainWindow : Window
         ["Hierarchy"] = typeof(HierarchyPage),
         ["TextWrap"] = typeof(TextWrapPage),
         ["CellTemplating"] = typeof(CellTemplatingPage),
-        ["CellEditing"] = typeof(CellEditingPage),
         ["EmptyState"] = typeof(EmptyStatePage),
         ["Density"] = typeof(DensityPage),
         ["RightToLeft"] = typeof(RightToLeftPage),
@@ -100,11 +102,8 @@ public sealed partial class MainWindow : Window
         Services.AppSettings.ThemeChanged += OnPersistedThemeChanged;
         Closed += (_, _) => Services.AppSettings.ThemeChanged -= OnPersistedThemeChanged;
 
-        // The caption buttons are drawn by the system; follow a Contrast theme switched on or off
-        // while the app runs, not only the state at startup (D:S7). AccessibilitySettings.
-        // HighContrastChanged throws ELEMENT_NOT_FOUND in a desktop (non-CoreWindow) app, so listen
-        // to UISettings.ColorValuesChanged, which a Contrast switch also raises, and re-read
-        // AccessibilitySettings.HighContrast in UpdateCaptionButtonColors.
+        // AccessibilitySettings.HighContrastChanged throws ELEMENT_NOT_FOUND in a desktop app; a Contrast
+        // switch also raises UISettings.ColorValuesChanged, so listen to that.
         _uiSettings.ColorValuesChanged += OnColorValuesChanged;
         Closed += (_, _) => _uiSettings.ColorValuesChanged -= OnColorValuesChanged;
 
@@ -116,7 +115,8 @@ public sealed partial class MainWindow : Window
             App.AppendVerificationLog($"DispatcherNavigate InitialTag={initialTag}");
             App.AppendSelectionVerificationLog($"DispatcherNavigate InitialTag={initialTag}");
             SelectNavItem(initialTag);
-            Navigate(initialTag, new EntranceNavigationTransitionInfo(), false);
+            // Focus the page, not the title bar's Theme button (the window's first tab stop).
+            Navigate(initialTag, new EntranceNavigationTransitionInfo(), true);
         });
     }
 
@@ -163,8 +163,11 @@ public sealed partial class MainWindow : Window
 
     // Raised on a background thread.
     private void OnColorValuesChanged(UISettings sender, object args) =>
-        DispatcherQueue.TryEnqueue(UpdateCaptionButtonColors);
-
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            UpdateCaptionButtonColors();
+            Converters.ChipBrushes.Refresh();
+        });
 
     private void ContentFrame_NavigationFailed(object sender, NavigationFailedEventArgs e)
     {
@@ -189,7 +192,6 @@ public sealed partial class MainWindow : Window
                     return canonical;
                 }
 
-                // An unknown tag opens Home, but leaves a trace instead of failing silently (D:S4).
                 App.AppendVerificationLog($"NavigateMissingTag {candidate}");
                 App.AppendSelectionVerificationLog($"NavigateMissingTag {candidate}");
                 return "Home";
@@ -214,8 +216,8 @@ public sealed partial class MainWindow : Window
     // Extends content into the title bar so we get the modern WinUI shell
     // (Mica backdrop + flush nav). SetTitleBar(AppTitleBar) registers our
     // Grid as the drag region. We also subscribe to NavView.DisplayModeChanged
-    // so the title bar's left padding stays clear of the hamburger / back
-    // buttons at narrow widths.
+    // so the page stays clear of the back / menu buttons that Minimal mode
+    // overlays on it at narrow widths.
 
     private void ConfigureTitleBar()
     {
@@ -223,6 +225,12 @@ public sealed partial class MainWindow : Window
         {
             ExtendsContentIntoTitleBar = true;
             SetTitleBar(AppTitleBar);
+
+            // SetTitleBar makes AppTitleBar a drag region that swallows input, so carve the theme button out as
+            // a passthrough region. Not LayoutUpdated: that would run on every layout pass, e.g. every scroll frame.
+            ThemeToggleButton.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
+            AppTitleBar.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
+            ThemeToggleButton.Loaded += OnThemeToggleButtonLoaded;
 
             // Unpackaged WinUI 3 apps do NOT pick up <ApplicationIcon> or the
             // Square*Logo manifest entries on the AppWindow surface (those drive
@@ -281,12 +289,79 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private Windows.Graphics.RectInt32[] m_titleBarPassthrough = Array.Empty<Windows.Graphics.RectInt32>();
+    private bool m_xamlRootChangedHooked;
+
+    private void OnThemeToggleButtonLoaded(object sender, RoutedEventArgs e)
+    {
+        if (!m_xamlRootChangedHooked && ThemeToggleButton.XamlRoot is { } xamlRoot)
+        {
+            m_xamlRootChangedHooked = true;
+            xamlRoot.Changed += (_, _) => UpdateTitleBarPassthrough();
+        }
+
+        UpdateTitleBarPassthrough();
+    }
+
+    // SetRegionRects REPLACES every passthrough rect of the window, so build the full list here.
+    private void UpdateTitleBarPassthrough()
+    {
+        try
+        {
+            if (ThemeToggleButton.XamlRoot is not { } xamlRoot || ThemeToggleButton.ActualWidth <= 0)
+            {
+                return;
+            }
+
+            var rects = new[] { ClientRectOf(ThemeToggleButton, xamlRoot) };
+            if (System.Linq.Enumerable.SequenceEqual(rects, m_titleBarPassthrough))
+            {
+                return;
+            }
+
+            m_titleBarPassthrough = rects;
+            InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
+                .SetRegionRects(NonClientRegionKind.Passthrough, rects);
+        }
+        catch (Exception ex)
+        {
+            App.AppendVerificationLog($"Title bar passthrough update failed: {ex.Message}");
+        }
+    }
+
+    // TransformToVisual(null) already includes RTL mirroring of the content, so the rect needs no flip.
+    private static Windows.Graphics.RectInt32 ClientRectOf(FrameworkElement element, XamlRoot xamlRoot)
+    {
+        var scale = xamlRoot.RasterizationScale;
+        var bounds = element.TransformToVisual(null).TransformBounds(
+            new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+        return new Windows.Graphics.RectInt32(
+            (int)Math.Round(bounds.X * scale),
+            (int)Math.Round(bounds.Y * scale),
+            (int)Math.Round(bounds.Width * scale),
+            (int)Math.Round(bounds.Height * scale));
+    }
+
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         // TitleBar insets can change on DPI moves and on system theme / RTL
         // toggle. Reapply on any AppWindow change — cheap, and the only event
         // surface 3.0.0-dev exposes for this.
+        var rightInset = RightPaddingColumn.Width;
         ApplyTitleBarSystemInsets();
+
+        // A new caption-button inset moves the theme button without resizing it or the title
+        // bar; recompute its passthrough rect once, after the next layout pass.
+        if (!rightInset.Equals(RightPaddingColumn.Width))
+        {
+            void OnLayoutUpdated(object? s, object e)
+            {
+                ThemeToggleButton.LayoutUpdated -= OnLayoutUpdated;
+                UpdateTitleBarPassthrough();
+            }
+
+            ThemeToggleButton.LayoutUpdated += OnLayoutUpdated;
+        }
     }
 
     private void ApplyTitleBarSystemInsets()
@@ -303,9 +378,7 @@ public sealed partial class MainWindow : Window
             // OnAppWindowChanged reapplies after Activate() wires XamlRoot.
             var scale = (Content as FrameworkElement)?.XamlRoot?.RasterizationScale ?? 1.0;
             if (scale <= 0) scale = 1.0;
-            // System-rendered caption buttons drive the system insets. The
-            // NavView hamburger inset still composes on top of LeftInset in
-            // UpdateTitleBarLeftInset (left = max(systemLeft, navInset)).
+            // System-rendered caption buttons drive the system insets.
             RightPaddingColumn.Width = new GridLength(titleBar.RightInset / scale);
             m_systemLeftInset = titleBar.LeftInset / scale;
             UpdateTitleBarLeftInset(NavView.DisplayMode);
@@ -378,16 +451,11 @@ public sealed partial class MainWindow : Window
 
     private void UpdateTitleBarLeftInset(NavigationViewDisplayMode mode)
     {
-        // Minimal mode shows both the hamburger AND the back button at the
-        // top-left, occupying ~96 DIPs, so the title must clear them there.
-        // Compact / Expanded keep the hamburger in the pane (below the title
-        // bar), so the title sits flush-left at the standard 16 DIP inset.
+        // Minimal mode's back/menu buttons overlay the page, not the title: 44 matches NavigationViewMinimalHeaderMargin.
         // On RTL system locales, AppWindow.TitleBar moves the caption buttons
-        // to the left side, so we must also reserve m_systemLeftInset. Use the
-        // larger of the two so neither layer is clipped.
-        var navInset = mode == NavigationViewDisplayMode.Minimal ? 96 : 16;
-        var leftInset = Math.Max(navInset, m_systemLeftInset);
-        LeftPaddingColumn.Width = new GridLength(leftInset);
+        // to the left side, so we must also reserve m_systemLeftInset.
+        ContentFrame.Margin = new Thickness(0, mode == NavigationViewDisplayMode.Minimal ? 44 : 0, 0, 0);
+        LeftPaddingColumn.Width = new GridLength(Math.Max(16, m_systemLeftInset));
     }
 
     private void OnThemeToggleClick(object sender, RoutedEventArgs e)
@@ -415,7 +483,7 @@ public sealed partial class MainWindow : Window
         // Hint the NEXT state in the glyph so the title-bar button matches
         // the same Default → Light → Dark → Default cycle. Called from
         // AppSettings.ThemeChanged so both the toggle button AND the
-        // Settings page radios refresh the glyph through this single path.
+        // Settings page theme ComboBox refresh the glyph through this single path.
         if (ThemeToggleIcon is null) return;
 
         ThemeToggleIcon.Glyph = theme switch
@@ -549,7 +617,10 @@ public sealed partial class MainWindow : Window
 
     private FocusState GetNavigationFocusState()
     {
-        if (FocusManager.GetFocusedElement(ContentFrame.XamlRoot) is Control { FocusState: FocusState.Keyboard })
+        // XamlRoot is still null when the first navigation runs at startup, and
+        // GetFocusedElement(null) throws E_INVALIDARG.
+        if (ContentFrame.XamlRoot is { } root &&
+            FocusManager.GetFocusedElement(root) is Control { FocusState: FocusState.Keyboard })
         {
             return FocusState.Keyboard;
         }

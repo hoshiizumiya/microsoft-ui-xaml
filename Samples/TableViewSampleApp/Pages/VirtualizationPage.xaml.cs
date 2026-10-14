@@ -9,7 +9,9 @@ using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Tabular;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
+using TableViewSampleApp.Controls;
 using TableViewSampleApp.Data;
 using TableViewSampleApp.Helpers;
 using TableViewSampleApp.Models;
@@ -19,20 +21,16 @@ namespace TableViewSampleApp.Pages;
 
 /// <summary>
 /// Row virtualization over a large in-memory set. The control raises no realization event and
-/// exposes no realized-row count, so the readouts walk the visual tree for TableViewRow (a public
-/// type) and sample it twice a second. "Realized rows" counts the rows that intersect the
-/// viewport; "Row pool" counts every container the table keeps.
+/// exposes no row counts, so the readouts walk the visual tree for TableViewRow (a public type)
+/// and sample it twice a second. "Visible rows" counts the rows that intersect the viewport;
+/// "Row containers" counts every TableViewRow in the tree, realized (cache buffer included) or recycled.
 /// </summary>
-public sealed partial class VirtualizationPage : Page
+public sealed partial class VirtualizationPage : SamplePageBase
 {
     private readonly DispatcherTimer _sampler = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private ObservableCollection<Person> _people;
-    private TableViewSource? _source;          // one per dataset; reshaped in place, never per shaping change
-    private string _appliedMode = "flat";      // written only after GroupBy/ClearGroupBy returns
-    private string _appliedKey = "Department";
-    private TableViewTextColumn? _departmentTextColumn;
-    private int _peakPool;
-    private double _rowHeight;                 // last measured; rows are uniform in this table
+    private TableViewSource _source;           // one per dataset; reshaped in place, never per shaping change
+    private TableViewColumn? _departmentTextColumn;
 
     public VirtualizationPage()
     {
@@ -40,28 +38,19 @@ public sealed partial class VirtualizationPage : Page
         _source = TableViewSource.From(_people);
         InitializeComponent();
         PeopleTable.ItemsSource = _source;
-        Loaded += OnPageLoaded;
-        Unloaded += OnPageUnloaded;
         UpdateActionLabels();
-        RefreshReadouts();
-    }
 
-    private void OnPageLoaded(object sender, RoutedEventArgs e)
-    {
+        InitializeSample(Status, Shaping.Attach(PeopleTable, _source));
+
         // Realization changes as the user scrolls and the control raises no event for it, so the
-        // readout is sampled.
+        // readout is sampled while the page is loaded.
         _sampler.Tick += OnSamplerTick;
-        _sampler.Start();
-        RefreshReadouts();
-    }
-
-    private void OnPageUnloaded(object sender, RoutedEventArgs e)
-    {
-        _sampler.Stop();
-        _sampler.Tick -= OnSamplerTick;
+        TrackTimer(_sampler, () => true);
     }
 
     private void OnSamplerTick(object? sender, object e) => RefreshReadouts();
+
+    protected override void OnShapingApplying(ShapingApplyingEventArgs e) => _peakContainers = 0;
 
     // ---- Dataset ------------------------------------------------------------------------
 
@@ -74,17 +63,20 @@ public sealed partial class VirtualizationPage : Page
             return;
         }
 
-        // DO: build the whole list first, then hand it to the table in one assignment. Adding rows
-        // one at a time to a bound collection raises one notification per row.
+        // <snippet>
+        // TableView virtualizes by default. Build the whole list, then assign it once: adding rows
+        // one at a time to a bound collection raises one change notification per row.
         _people = new ObservableCollection<Person>(PersonData.Many(count));
         _source = TableViewSource.From(_people);
         PeopleTable.ItemsSource = _source;
-        _peakPool = 0;
+        // </snippet>
+        _peakContainers = 0;
 
         // A new source starts flat; give it the current shaping.
-        if (_appliedMode == "grouped")
+        Shaping.Attach(PeopleTable, _source);
+        if (Shaping.IsShaped)
         {
-            ApplyShaping(announce: false);
+            Shaping.Apply(announce: false);
         }
 
         UpdateActionLabels();
@@ -98,11 +90,11 @@ public sealed partial class VirtualizationPage : Page
             return;
         }
 
-        _departmentTextColumn ??= new TableViewTextColumn
+        _departmentTextColumn ??= new TableViewColumn
         {
             Header = "Department",
             Width = new GridLength((double)Application.Current.Resources["ColWidthChip"]),
-            Binding = new Microsoft.UI.Xaml.Data.Binding { Path = new PropertyPath(nameof(Person.Department)) },
+            DisplayMemberBinding = new Binding { Path = new PropertyPath(nameof(Person.Department)) },
             CanSort = false,
         };
 
@@ -120,7 +112,7 @@ public sealed partial class VirtualizationPage : Page
             columns[columns.IndexOf(DepartmentChipColumn)] = _departmentTextColumn;
         }
 
-        _peakPool = 0;
+        _peakContainers = 0;
         SetLastAction(TemplateColumnsToggle.IsOn
             ? "Template columns -> On (Photo, Department chip, Active)"
             : "Template columns -> Off (text only)");
@@ -157,13 +149,8 @@ public sealed partial class VirtualizationPage : Page
     private void OnJumpToFirstClick(object sender, RoutedEventArgs e) =>
         ScrollToRow(1, "Jumped to the first row");
 
-    /// <summary>
-    /// Selects row <paramref name="number"/> (1-based, source order) and scrolls to it. This
-    /// release has no TableView.ScrollIntoView, so the sample scrolls the body ScrollViewer to an
-    /// estimated offset, then corrects the estimate from a realized row whose display index it
-    /// knows (unrealized rows only have an estimated height), and finally lets the target row
-    /// bring itself into view once it is realized.
-    /// </summary>
+    // Workaround, not a pattern to copy: there is no TableView.ScrollIntoView in this release, so scroll
+    // the body ScrollViewer to an estimate and correct it from a visible row (uniform rows, all expanded).
     private void ScrollToRow(int number, string message)
     {
         if (_people.Count == 0)
@@ -173,10 +160,16 @@ public sealed partial class VirtualizationPage : Page
         }
 
         var target = _people[number - 1];
-        if (_appliedMode == "grouped")
+        if (IsGrouped)
         {
             // The display index map assumes every group is expanded.
             PeopleTable.ExpandAllGroups();
+        }
+
+        if (IsHierarchical)
+        {
+            // There is no per-row expand: expanding every row is the only way to reveal a nested row.
+            PeopleTable.ExpandAllRows();
         }
 
         var indexes = DisplayIndexes();
@@ -199,14 +192,14 @@ public sealed partial class VirtualizationPage : Page
             scroller.ChangeView(null, Math.Max(0, offset), null, disableAnimation: true);
             PeopleTable.UpdateLayout();
 
-            if (FindRealizedRow(target) is { } row)
+            if (FindVisibleRow(target) is { } row)
             {
                 row.StartBringIntoView();
                 break;
             }
 
-            // Not realized yet: measure how far off the estimate was from any realized row.
-            if (FindRealizedRow(null) is not { DataContext: Person landed } || !indexes.TryGetValue(landed, out var landedIndex))
+            // Not in the viewport yet: measure how far off the estimate was from any visible row.
+            if (FindVisibleRow(null) is not { DataContext: Person landed } || !indexes.TryGetValue(landed, out var landedIndex))
             {
                 break;
             }
@@ -217,27 +210,31 @@ public sealed partial class VirtualizationPage : Page
         SetLastAction(message + (ReferenceEquals(PeopleTable.SelectedItem, target) ? "; it is selected" : string.Empty));
     }
 
-    // Display index of every row. Flat: the source index. Grouped: groups appear in
-    // first-encountered source order and keep source order inside, and each group header takes
-    // one index before its rows (the same indexes Select uses).
+    // Display index of every row. Flat: the source index. Hierarchy (all expanded): tree order.
+    // Grouped: groups appear in first-encountered order and keep that order inside, and each group
+    // header takes one index before its rows (the same indexes Select uses); under Grouped
+    // hierarchy a row is in its root's group.
     private Dictionary<Person, int> DisplayIndexes()
     {
         var map = new Dictionary<Person, int>(_people.Count);
-        if (_appliedMode != "grouped")
+        var relation = IsHierarchical ? Shaping.Relation : null;
+        IReadOnlyList<Person> rows = relation is null ? _people : relation.TreeOrder(_people);
+        if (!IsGrouped)
         {
-            for (var i = 0; i < _people.Count; i++)
+            for (var i = 0; i < rows.Count; i++)
             {
-                map[_people[i]] = i;
+                map[rows[i]] = i;
             }
 
             return map;
         }
 
+        Func<Person, Person> rootOf = relation is null ? person => person : relation.RootMap(_people);
         var groups = new Dictionary<string, List<Person>>(StringComparer.Ordinal);
         var order = new List<List<Person>>();
-        foreach (var person in _people)
+        foreach (var person in rows)
         {
-            var identity = SampleShaping.GroupIdentity(SampleShaping.KeyOf(person, _appliedKey));
+            var identity = SampleShaping.GroupIdentity(SampleShaping.KeyOf(rootOf(person), AppliedGroupKey));
             if (!groups.TryGetValue(identity, out var members))
             {
                 members = new List<Person>();
@@ -260,6 +257,7 @@ public sealed partial class VirtualizationPage : Page
 
         return map;
     }
+
     private static ScrollViewer? FindBodyScroller(DependencyObject root)
     {
         // PART_BodyScroller is the TableView template's body ScrollViewer. Read-only use here,
@@ -282,7 +280,7 @@ public sealed partial class VirtualizationPage : Page
     }
 
     // A row in the viewport whose item is the target, or any item when target is null.
-    private TableViewRow? FindRealizedRow(object? target)
+    private TableViewRow? FindVisibleRow(object? target)
     {
         var scroller = FindBodyScroller(PeopleTable);
         return scroller is null
@@ -309,6 +307,8 @@ public sealed partial class VirtualizationPage : Page
         }
     }
 
+    // The control exposes no visible-row count, so walk the visual tree for TableViewRow and count the
+    // containers that are shown and intersect the body viewport.
     private static bool InViewport(TableViewRow row, ScrollViewer scroller)
     {
         if (row.Visibility != Visibility.Visible || row.ActualHeight <= 0)
@@ -320,14 +320,11 @@ public sealed partial class VirtualizationPage : Page
         return bounds.Bottom > 0 && bounds.Top < scroller.ViewportHeight;
     }
 
-    // ---- Readouts -------------------------------------------------------------------------
-
     /// <summary>
-    /// Counts TableViewRow containers. A row is "realized" when it is visible and its bounds
-    /// intersect the body viewport; containers the table parks off screen or hides (for example
-    /// after Collapse all) count toward the pool only.
+    /// Counts TableViewRow containers: all of them (realized, including the cache buffer beyond the
+    /// viewport, and recycled ones awaiting reuse), and the visible ones that intersect the viewport.
     /// </summary>
-    private (int Visible, int Pool, double RowHeight) CountRows()
+    private (int Visible, int Containers, double RowHeight) CountRows()
     {
         var scroller = FindBodyScroller(PeopleTable);
         if (scroller is null || scroller.ViewportHeight <= 0)
@@ -335,11 +332,11 @@ public sealed partial class VirtualizationPage : Page
             return (0, 0, 0);
         }
 
-        int visible = 0, pool = 0;
+        int visible = 0, containers = 0;
         double rowHeight = 0;
         foreach (var row in RowContainers(scroller))
         {
-            pool++;
+            containers++;
             if (InViewport(row, scroller))
             {
                 visible++;
@@ -347,123 +344,6 @@ public sealed partial class VirtualizationPage : Page
             }
         }
 
-        return (visible, pool, rowHeight);
+        return (visible, containers, rowHeight);
     }
-    private void RefreshReadouts()
-    {
-        if (PeopleTable is null || RowsText is null || RealizedRowsText is null)
-        {
-            return;
-        }
-
-        var (visible, pool, rowHeight) = IsLoaded ? CountRows() : (0, 0, 0d);
-        _rowHeight = rowHeight > 0 ? rowHeight : _rowHeight;
-        _peakPool = Math.Max(_peakPool, pool);
-        var total = _people.Count;
-
-        RowsText.Text = SampleShaping.RowCountText(total);
-        RealizedRowsText.Text = visible.ToString("N0", CultureInfo.CurrentCulture);
-        RowPoolText.Text = pool.ToString("N0", CultureInfo.CurrentCulture);
-        PeakPoolText.Text = _peakPool.ToString("N0", CultureInfo.CurrentCulture);
-        RealizedShareText.Text = total > 0
-            ? string.Format(CultureInfo.CurrentCulture, "{0:P2} of {1:N0}", (double)visible / total, total)
-            : "—";
-        RowHeightText.Text = rowHeight > 0 ? string.Format(CultureInfo.CurrentCulture, "{0:F0} px", rowHeight) : "—";
-        ColumnsText.Text = PeopleTable.Columns.Count.ToString("N0", CultureInfo.CurrentCulture);
-    }
-
-    #region Sample scaffolding (generic; see FIX-PLAN §6)
-
-    private void OnShapingModeChanged(object sender, SelectionChangedEventArgs e) => ApplyShaping(announce: true);
-
-    private void OnGroupKeyChanged(object sender, SelectionChangedEventArgs e) => ApplyShaping(announce: true);
-
-    private void ApplyShaping(bool announce)
-    {
-        // Fires during InitializeComponent, before the later-declared elements exist.
-        if (_source is null || PeopleTable is null || ShapingModeSelector is null || GroupKeySelector is null
-            || ExpandAllButton is null || CollapseAllButton is null || ShapingModeText is null)
-        {
-            return;
-        }
-
-        var mode = SampleShaping.SelectedTag(ShapingModeSelector, "flat");
-        var key = SampleShaping.SelectedTag(GroupKeySelector, "Department");
-
-        switch (mode)
-        {
-            case "grouped":
-                // The key selector receives the ROW; the identity selector receives the KEY.
-                _source.GroupBy(item => SampleShaping.KeyOf(item as Person, key), SampleShaping.GroupIdentity);
-                break;
-            // case "hierarchy":
-            // case "groupedHierarchy":
-            //     Hierarchical (tree) rows are not available in this release, so the two matching
-            //     ComboBoxItems ship disabled. TableViewSource and TableView have no hierarchy
-            //     member today. When hierarchy ships, apply it to this same source here, composed
-            //     with the GroupBy stage above rather than replacing it, and set _appliedMode only
-            //     after the call returns.
-            default:
-                _source.ClearGroupBy();
-                mode = "flat";
-                break;
-        }
-
-        _appliedMode = mode;
-        _appliedKey = key;
-
-        // No Reselect: probing tens of thousands of indexes would stall the page. A plain reshape
-        // keeps the selection on its item; Rename re-selects its row by index as it scrolls.
-        _peakPool = 0;
-        UpdateShapingGating();
-        if (announce)
-        {
-            SetLastAction(mode == "grouped"
-                ? string.Format(CultureInfo.CurrentCulture, "Shaping -> Grouped by {0}", SampleShaping.Label(GroupKeySelector))
-                : "Shaping -> Flat");
-        }
-    }
-
-    // Call after ANY write to the grouped-on property.
-    private void ReapplyIfGroupedOn(string? propertyName)
-    {
-        if (_appliedMode == "grouped" && propertyName == _appliedKey)
-        {
-            ApplyShaping(announce: false);
-        }
-    }
-
-    private void UpdateShapingGating()
-    {
-        var grouped = _appliedMode == "grouped";
-        GroupKeySelector.IsEnabled = grouped;
-        ExpandAllButton.IsEnabled = grouped;
-        CollapseAllButton.IsEnabled = grouped;
-        ShapingModeText.Text = SampleShaping.ShapingText(grouped, GroupKeySelector);
-    }
-
-    private void OnExpandAllClick(object sender, RoutedEventArgs e)
-    {
-        PeopleTable.ExpandAllGroups();
-        SetLastAction("Expanded all groups");
-    }
-
-    private void OnCollapseAllClick(object sender, RoutedEventArgs e)
-    {
-        PeopleTable.CollapseAllGroups();
-        SetLastAction("Collapsed all groups");
-    }
-
-    // The only writer of LastActionText.
-    private void SetLastAction(string message)
-    {
-        if (LastActionText is not null)
-        {
-            LastActionText.Text = message;
-        }
-
-        RefreshReadouts();
-    }
-
-    #endregion
 }

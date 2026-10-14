@@ -7,23 +7,16 @@ using System.Reflection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.System;
 
 namespace TableViewSampleApp.Controls;
 
-/// <summary>
-/// Page-scaffold control inspired by w-ahmad/WinUI.TableView's SamplePresenter.
-///
-/// Layout: Header + Description at top, an Example slot for the live demo on the left,
-/// an optional Options rail (fixed 320 px) on the right, and a collapsible Source
-/// expander at the bottom. Pages should set Header, Description, Example, and
-/// (optionally) Options + SourceSnippet or SourceXaml.
-///
-/// Per-page Theme toggle is intentionally absent — the shell's title-bar Theme button
-/// is the single source of truth for theme switching. See SamplePresenter.xaml comment.
-/// </summary>
 public sealed partial class SamplePresenter : UserControl
 {
+    private const string PageSourceRoot = "https://github.com/microsoft/microsoft-ui-xaml/blob/main/Samples/TableViewSampleApp/Pages/";
+
     private const double OptionsColumnWidth = 320;
     private const double WideLayoutMinWidth = 900;
 
@@ -36,7 +29,16 @@ public sealed partial class SamplePresenter : UserControl
     private const double MinSourceHeight = 160;
 
     // Height of a collapsed Source expander plus its top margin, used before it is measured.
-    private const double CollapsedSourceEstimate = 60;
+    private const double CollapsedSourceEstimate = 44;
+
+    private const double ExpandedSourceChromeEstimate = 26;
+
+    private const long RevealSourceWindowMs = 1500;
+
+    private const double HeaderGap = 12;
+    private const double OuterGridTopMargin = 4;
+
+    private double _headerHeight;
 
     // The smallest height the Example content has been seen to need (its Auto rows plus the
     // table's MinHeight). Learned when a child of the Example turns out taller than its slot;
@@ -51,6 +53,15 @@ public sealed partial class SamplePresenter : UserControl
     private double _measuredWidth = double.NaN;
     private bool _overflowCheckPending;
 
+    private double _expandedSourceChrome = CollapsedSourceEstimate + ExpandedSourceChromeEstimate;
+
+    private long _revealSourceUntil;
+    private bool _revealSourceQueued;
+
+    // Height of the expanded code area from the last sizing pass; NaN leaves it to its content.
+    private double _sourceHeight = double.NaN;
+    private bool _sourceFullScreen;
+
     public SamplePresenter()
     {
         InitializeComponent();
@@ -58,10 +69,13 @@ public sealed partial class SamplePresenter : UserControl
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
 
-        // The Source scroller is already bounded, so the code blocks inside it stop scrolling
-        // vertically themselves: one vertical scroller, no trapped mouse wheel (D:S9).
+        // One vertical scroller: the Source scroller is already bounded.
         SourceCodeBlock.CodeMaxHeight = double.PositiveInfinity;
-        AdditionalSourceCodeBlock.CodeMaxHeight = double.PositiveInfinity;
+        SourceTabs.RegisterPropertyChangedCallback(SelectorBar.SelectedItemProperty, OnSourceTabSelected);
+
+        var margin = OuterGrid.Margin;
+        HeaderPanel.Margin = new Thickness(margin.Left, margin.Top, margin.Right, HeaderGap);
+        OuterGrid.Margin = new Thickness(margin.Left, OuterGridTopMargin, margin.Right, margin.Bottom);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -70,6 +84,7 @@ public sealed partial class SamplePresenter : UserControl
         LayoutUpdated += OnLayoutUpdated;
         Bindings.Update();
         UpdateOptionsVisibility();
+        UpdateKeyboardReference();
         UpdateSourceVisibility();
         ApplyResponsiveLayout(ActualWidth);
     }
@@ -129,10 +144,74 @@ public sealed partial class SamplePresenter : UserControl
         (d as SamplePresenter)?.Bindings.Update();
     }
 
+    // Page-specific content shown in the Info tab between "What to look for" and the keyboard reference.
+    public object? InfoExtras
+    {
+        get => GetValue(InfoExtrasProperty);
+        set => SetValue(InfoExtrasProperty, value);
+    }
+
+    public static readonly DependencyProperty InfoExtrasProperty =
+        DependencyProperty.Register(nameof(InfoExtras), typeof(object), typeof(SamplePresenter),
+            new PropertyMetadata(null, OnBindingsChanged));
+
+    // Adds the hierarchy keys to the keyboard reference; pages with ShapingOptions get them when it has a parent relation.
+    public bool ShowHierarchyKeys
+    {
+        get => (bool)GetValue(ShowHierarchyKeysProperty);
+        set => SetValue(ShowHierarchyKeysProperty, value);
+    }
+
+    public static readonly DependencyProperty ShowHierarchyKeysProperty =
+        DependencyProperty.Register(nameof(ShowHierarchyKeys), typeof(bool), typeof(SamplePresenter),
+            new PropertyMetadata(false, (d, e) => ((SamplePresenter)d).UpdateKeyboardReference()));
+
+    private void UpdateKeyboardReference() =>
+        KeyboardReferenceSection.IncludeHierarchy = ShowHierarchyKeys || FindShaping(Options)?.Relation is not null;
+
+    private static ShapingOptions? FindShaping(object? node)
+    {
+        switch (node)
+        {
+            case ShapingOptions shaping:
+                return shaping;
+            case Panel panel:
+                foreach (var child in panel.Children)
+                {
+                    if (FindShaping(child) is { } found)
+                    {
+                        return found;
+                    }
+                }
+
+                return null;
+            case ContentControl content:
+                return FindShaping(content.Content);
+            case Border border:
+                return FindShaping(border.Child);
+            default:
+                return null;
+        }
+    }
+
+    private void OnRailTabsSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        var showInfo = sender.SelectedItem == RailInfoTab;
+        if (showInfo)
+        {
+            UpdateKeyboardReference();
+        }
+
+        OptionsHost.Visibility = showInfo ? Visibility.Collapsed : Visibility.Visible;
+        InfoPanel.Visibility = showInfo ? Visibility.Visible : Visibility.Collapsed;
+        RailScroller.IsTabStop = showInfo;
+        RailScroller.ChangeView(null, 0, null, disableAnimation: true);
+    }
+
     private void UpdateOptionsVisibility()
     {
         var hasOptions = Options is not null;
-        OptionsBorder.Visibility = hasOptions ? Visibility.Visible : Visibility.Collapsed;
+        OptionsRail.Visibility = hasOptions && !_sourceFullScreen ? Visibility.Visible : Visibility.Collapsed;
         ApplyResponsiveLayout(ActualWidth);
     }
 
@@ -146,19 +225,9 @@ public sealed partial class SamplePresenter : UserControl
         DependencyProperty.Register(nameof(SourceXaml), typeof(string), typeof(SamplePresenter),
             new PropertyMetadata(null, OnSourceChanged));
 
-    public string? SourceCaption
-    {
-        get => (string?)GetValue(SourceCaptionProperty);
-        set => SetValue(SourceCaptionProperty, value);
-    }
-
-    public static readonly DependencyProperty SourceCaptionProperty =
-        DependencyProperty.Register(nameof(SourceCaption), typeof(string), typeof(SamplePresenter),
-            new PropertyMetadata("XAML", OnBindingsChanged));
-
     /// <summary>
     /// Path under the project's Snippets/ folder of an EmbeddedResource snippet to display
-    /// in the Source expander (e.g. "BasicTable.xaml.txt"). Loaded once at set-time.
+    /// in the XAML tab of the Source code expander (e.g. "BasicTable.xaml.txt").
     /// </summary>
     public string? SourceSnippet
     {
@@ -179,9 +248,8 @@ public sealed partial class SamplePresenter : UserControl
     }
 
     /// <summary>
-    /// Optional second snippet shown below SourceSnippet inside the same expander
-    /// (e.g. "Filter.cs.txt" paired with "Filter.xaml.txt"). Loaded the same way
-    /// as <see cref="SourceSnippet"/>.
+    /// Optional C# snippet shown in the C# tab of the Source code expander (e.g. "Filter.cs.txt"
+    /// paired with "Filter.xaml.txt"). The tab is hidden when there is none.
     /// </summary>
     public string? AdditionalSnippet
     {
@@ -205,19 +273,8 @@ public sealed partial class SamplePresenter : UserControl
         }
     }
 
-    /// <summary>Caption rendered above the second CodeBlock. Defaults to "C#".</summary>
-    public string? AdditionalSnippetCaption
-    {
-        get => (string?)GetValue(AdditionalSnippetCaptionProperty);
-        set => SetValue(AdditionalSnippetCaptionProperty, value);
-    }
-
-    public static readonly DependencyProperty AdditionalSnippetCaptionProperty =
-        DependencyProperty.Register(nameof(AdditionalSnippetCaption), typeof(string), typeof(SamplePresenter),
-            new PropertyMetadata("C#", OnBindingsChanged));
-
     /// <summary>
-    /// Bound to the second CodeBlock's Code property. Set by <see cref="AdditionalSnippet"/>
+    /// The C# tab's code. Set by <see cref="AdditionalSnippet"/>
     /// loading, but may also be assigned directly for inline strings.
     /// </summary>
     public string? AdditionalSourceCode
@@ -234,38 +291,141 @@ public sealed partial class SamplePresenter : UserControl
     {
         if (d is SamplePresenter sp)
         {
-            sp.Bindings.Update();
             sp.UpdateSourceVisibility();
         }
     }
-
-    // Exposed for x:Bind in XAML — collapses the second CodeBlock when no additional source.
-    public Visibility AdditionalSourceVisibility =>
-        string.IsNullOrWhiteSpace(AdditionalSourceCode) ? Visibility.Collapsed : Visibility.Visible;
 
     private static void OnSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is SamplePresenter sp)
         {
-            sp.Bindings.Update();
             sp.UpdateSourceVisibility();
         }
     }
 
     private void UpdateSourceVisibility()
     {
-        var hasSource = !string.IsNullOrWhiteSpace(SourceXaml)
-                        || !string.IsNullOrWhiteSpace(AdditionalSourceCode);
-        SourceExpander.Visibility = hasSource ? Visibility.Visible : Visibility.Collapsed;
+        var hasXaml = !string.IsNullOrWhiteSpace(SourceXaml);
+        var hasCSharp = !string.IsNullOrWhiteSpace(AdditionalSourceCode);
+        SourceExpander.Visibility = hasXaml || hasCSharp ? Visibility.Visible : Visibility.Collapsed;
+        SourceXamlTab.Visibility = hasXaml ? Visibility.Visible : Visibility.Collapsed;
+        SourceCSharpTab.Visibility = hasCSharp ? Visibility.Visible : Visibility.Collapsed;
+        if (SourceTabs.SelectedItem != SourceXamlTab && !hasCSharp)
+        {
+            SourceTabs.SelectedItem = SourceXamlTab;
+        }
+        else if (SourceTabs.SelectedItem != SourceCSharpTab && !hasXaml && hasCSharp)
+        {
+            SourceTabs.SelectedItem = SourceCSharpTab;
+        }
+
+        ShowSelectedSource();
     }
 
-    // Expanding/collapsing the source expander changes how much vertical space the
-    // Example row can claim, so re-run the stretch sizing against the current height.
+    // SelectedItem, not SelectorBarItem.IsSelected: the item flag can still hold the old state here.
+    // The title and the Source button share the first row while both fit; otherwise the button wraps
+    // under the title, so it never overlaps it.
+    private void ArrangeHeader(double width)
+    {
+        var wrap = false;
+        if (SourceLinksButton.Visibility == Visibility.Visible)
+        {
+            var unconstrained = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
+            HeaderText.Measure(unconstrained);
+            SourceLinksButton.Measure(unconstrained);
+            wrap = HeaderText.DesiredSize.Width + HeaderPanel.ColumnSpacing + SourceLinksButton.DesiredSize.Width > width;
+        }
+
+        Grid.SetRow(SourceLinksButton, wrap ? 1 : 0);
+        Grid.SetColumn(SourceLinksButton, wrap ? 0 : 1);
+        SourceLinksButton.HorizontalAlignment = wrap ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        Grid.SetRow(DescriptionText, wrap ? 2 : 1);
+    }
+
+    private async void OnSourceLinkClick(object sender, RoutedEventArgs e)
+    {
+        SourceLinksButton.Flyout?.Hide();
+        if (sender is FrameworkElement { Tag: string uri })
+        {
+            await Launcher.LaunchUriAsync(new Uri(uri));
+        }
+    }
+
+    private void OnSourceTabSelected(DependencyObject sender, DependencyProperty dp)
+    {
+        ShowSelectedSource();
+        InvalidateMeasure();
+    }
+
+    private void ShowSelectedSource()
+    {
+        if (SourceCodeBlock is null || SourceTabs is null)
+        {
+            return;
+        }
+
+        var csharp = SourceTabs.SelectedItem == SourceCSharpTab;
+        SourceCodeBlock.CodeLanguage = csharp ? CodeHighlighter.CSharp : CodeHighlighter.Xaml;
+        SourceCodeBlock.Code = (csharp ? AdditionalSourceCode : SourceXaml) ?? string.Empty;
+    }
+
     private void OnSourceExpanderExpanding(Expander sender, ExpanderExpandingEventArgs args)
-        => InvalidateMeasure();
+    {
+        _revealSourceUntil = Environment.TickCount64 + RevealSourceWindowMs;
+        InvalidateMeasure();
+    }
 
     private void OnSourceExpanderCollapsed(Expander sender, ExpanderCollapsedEventArgs args)
-        => InvalidateMeasure();
+    {
+        _revealSourceUntil = 0;
+        SetSourceFullScreen(false);
+        InvalidateMeasure();
+    }
+
+    private void OnSourceFullScreenChanged(object sender, RoutedEventArgs e) =>
+        SetSourceFullScreen(SourceFullScreenButton.IsChecked == true);
+
+    // Full screen covers this presenter: the page title, description, example and rail. The window's
+    // navigation pane, title bar and status bar are outside it.
+    private void SetSourceFullScreen(bool on)
+    {
+        if (SourceFullScreenButton.IsChecked != on)
+        {
+            SourceFullScreenButton.IsChecked = on;   // re-enters through Checked / Unchecked
+            return;
+        }
+
+        if (_sourceFullScreen == on)
+        {
+            return;
+        }
+
+        _sourceFullScreen = on;
+        if (on)
+        {
+            SourceExpander.IsExpanded = true;
+        }
+
+        var pageContent = on ? Visibility.Collapsed : Visibility.Visible;
+        HeaderPanel.Visibility = pageContent;
+        ExampleGrid.Visibility = pageContent;
+        ExampleRow.MinHeight = on ? 0 : ExampleRowMinHeight;
+        UpdateOptionsVisibility();
+        SourceFullScreenIcon.Glyph = on ? "\uE73F" : "\uE740";
+        ToolTipService.SetToolTip(SourceFullScreenButton, on ? "Exit full screen (Esc)" : "Full screen");
+        OuterScroller.ChangeView(null, 0, null, disableAnimation: true);
+        InvalidateMeasure();
+    }
+
+    private void OnSourceExpanderKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape && _sourceFullScreen)
+        {
+            SetSourceFullScreen(false);
+            SourceFullScreenButton.Focus(FocusState.Keyboard);
+            e.Handled = true;
+        }
+    }
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -285,7 +445,24 @@ public sealed partial class SamplePresenter : UserControl
             }
 
             ApplyResponsiveLayout(availableSize.Width);
+
+            // Full content width; a Left-aligned grid would size to its content and move the rail per page.
+            var width = Math.Max(0, availableSize.Width - OuterGrid.Margin.Left - OuterGrid.Margin.Right);
+            if (!OuterGrid.Width.Equals(width))
+            {
+                OuterGrid.Width = width;
+            }
+
+            if (!HeaderPanel.Width.Equals(width))
+            {
+                HeaderPanel.Width = width;
+            }
+
+            ArrangeHeader(Math.Min(width, HeaderPanel.MaxWidth));
         }
+
+        HeaderPanel.Measure(new Windows.Foundation.Size(availableSize.Width, double.PositiveInfinity));
+        _headerHeight = HeaderPanel.DesiredSize.Height;
 
         _availableHeight = double.IsInfinity(availableSize.Height) ? double.NaN : availableSize.Height;
         ApplyStretchSizing(_availableHeight);
@@ -300,19 +477,18 @@ public sealed partial class SamplePresenter : UserControl
             : new Windows.Foundation.Size(desired.Width, Math.Min(desired.Height, availableSize.Height));
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e) => LayoutUpdated -= OnLayoutUpdated;
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        LayoutUpdated -= OnLayoutUpdated;
+        SetSourceFullScreen(false);
+    }
 
-    // Defensive guard (FIX-PLAN 0.6b, D:S1): if the Example row is smaller than what the Example
-    // content needs (its Auto rows plus the table's MinHeight), remember the need and re-measure.
-    // ApplyStretchSizing then unpins and lets the OuterScroller scroll, instead of a `*` table row
-    // collapsing to 0 under tall Auto siblings or overflowing onto the Source expander.
-    //
-    // DesiredSize cannot show the overflow: it is clamped to the available size. A clipped child
-    // can: it is arranged at its own (minimum) height inside a smaller layout slot. Checked after
-    // every layout pass (cheap: three levels of the Example), because a resize can
-    // turn a fitting page into an overflowing one without the Example's own size changing.
+    // DesiredSize is clamped to the slot, so detect overflow from children arranged taller than their
+    // slot; ApplyStretchSizing then unpins and scrolls instead of collapsing the `*` table row.
     private void OnLayoutUpdated(object? sender, object e)
     {
+        RevealSourceIfPending();
+
         if (!StretchExample || ExampleRow.Height.GridUnitType == GridUnitType.Auto || ExampleRow.ActualHeight <= 0)
         {
             return;
@@ -375,13 +551,6 @@ public sealed partial class SamplePresenter : UserControl
         return element.ActualHeight + element.Margin.Top + element.Margin.Bottom - slot.Height;
     }
 
-    /// <summary>
-    /// When true, the Example row consumes all remaining vertical space (Row 3 = `*`)
-    /// instead of sizing to its content's natural height. Useful for showcase pages
-    /// where the demo IS the page — the table fills the viewport responsively on
-    /// any resolution / DPI / window size, without per-page pixel heights.
-    /// Default false preserves Auto + MinHeight=320 sizing for all existing pages.
-    /// </summary>
     public bool StretchExample
     {
         get => (bool)GetValue(StretchExampleProperty);
@@ -396,20 +565,88 @@ public sealed partial class SamplePresenter : UserControl
     {
         if (d is SamplePresenter sp)
         {
+            sp.UpdateTryIt();
             sp.ApplyStretchSizing(sp._availableHeight);
             sp.InvalidateMeasure();
         }
     }
 
-    // Star sizing inside an infinite-height ScrollViewer collapses to 0, so when StretchExample
-    // is on and the page fits, the inner Grid's Height is pinned to the height the parent
-    // offered (minus the Grid's own margin), which gives `*` a finite range to divide.
-    //
-    // The page does NOT fit, and is left to scroll, when:
-    //  * the layout is narrow (< 900 px): the rail sits under the Example (D:S2);
-    //  * title + description + the Example's minimum + the Source header exceed the height (D:S1).
-    // Then the grid is unpinned, the Example row gets a fixed height (at least the Example's
-    // minimum, otherwise what the viewport leaves under the title), and OuterScroller scrolls.
+    public string? TryIt
+    {
+        get => (string?)GetValue(TryItProperty);
+        set => SetValue(TryItProperty, value);
+    }
+
+    public static readonly DependencyProperty TryItProperty =
+        DependencyProperty.Register(nameof(TryIt), typeof(string), typeof(SamplePresenter),
+            new PropertyMetadata(null, (d, e) => ((SamplePresenter)d).UpdateTryIt()));
+
+    public string? WhatToLookFor
+    {
+        get => (string?)GetValue(WhatToLookForProperty);
+        set => SetValue(WhatToLookForProperty, value);
+    }
+
+    public static readonly DependencyProperty WhatToLookForProperty =
+        DependencyProperty.Register(nameof(WhatToLookFor), typeof(string), typeof(SamplePresenter),
+            new PropertyMetadata(null, (d, e) =>
+            {
+                var sp = (SamplePresenter)d;
+                var text = (string?)e.NewValue;
+                sp.WhatToLookForInfoBar.Message = text ?? string.Empty;
+                sp.WhatToLookForInfoBar.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+            }));
+
+    public string? Snippet
+    {
+        get => (string?)GetValue(SnippetProperty);
+        set => SetValue(SnippetProperty, value);
+    }
+
+    public static readonly DependencyProperty SnippetProperty =
+        DependencyProperty.Register(nameof(Snippet), typeof(string), typeof(SamplePresenter),
+            new PropertyMetadata(null, OnSnippetChanged));
+
+    private static void OnSnippetChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not SamplePresenter sp || e.NewValue is not string name || string.IsNullOrEmpty(name))
+        {
+            return;
+        }
+
+        var page = $"{PageSourceRoot}{name}Page.xaml";
+        sp.SourceXamlLink.Tag = page;
+        sp.SourceCSharpLink.Tag = page + ".cs";
+        sp.SourceLinksButton.Visibility = Visibility.Visible;
+
+        if (sp.ReadLocalValue(SourceSnippetProperty) == DependencyProperty.UnsetValue)
+        {
+            sp.SourceSnippet = $"{name}.xaml.txt";
+        }
+
+        if (sp.ReadLocalValue(AdditionalSnippetProperty) == DependencyProperty.UnsetValue)
+        {
+            sp.AdditionalSnippet = $"{name}.cs.txt";
+        }
+    }
+
+    // Unnamed on purpose (see SamplePresenter.xaml): WinUI would surface an x:Name as the AutomationId.
+    private Border TryItCallout => (Border)ExampleGrid.Children[0];
+
+    private InfoBar WhatToLookForInfoBar => (InfoBar)InfoPanel.Children[0];
+
+    private ScrollViewer RailScroller => (ScrollViewer)RailGrid.Children[1];
+
+    private void UpdateTryIt()
+    {
+        var text = TryIt;
+        var hasTryIt = !string.IsNullOrEmpty(text);
+        TryItMessageRun.Text = text ?? string.Empty;
+        TryItCallout.Visibility = hasTryIt ? Visibility.Visible : Visibility.Collapsed;
+        ExampleGrid.RowSpacing = hasTryIt ? 12 : 0;
+        ExampleHostRow.Height = StretchExample ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+    }
+
     private void ApplyStretchSizing(double availableHeight)
     {
         if (OuterGrid is null)
@@ -417,26 +654,74 @@ public sealed partial class SamplePresenter : UserControl
             return;
         }
 
-        if (!StretchExample || double.IsNaN(availableHeight) || availableHeight <= 0)
+        _sourceHeight = double.NaN;
+        ApplyStretchSizingCore(availableHeight);
+        var expanded = SourceExpander.Visibility == Visibility.Visible && SourceExpander.IsExpanded;
+        if (expanded && !double.IsNaN(_sourceHeight))
         {
-            SetExampleRowHeight(StretchExample && !double.IsNaN(availableHeight)
-                ? new GridLength(1, GridUnitType.Star)
-                : GridLength.Auto);
+            SetMaxHeight(SourceContentScroller, _sourceHeight);
+            if (!SourceContentScroller.Height.Equals(_sourceHeight))
+            {
+                SourceContentScroller.Height = _sourceHeight;
+            }
+        }
+        else
+        {
+            ClearIfSet(SourceContentScroller, HeightProperty);
+        }
+    }
+
+    // `*` collapses to 0 in an infinite-height ScrollViewer, so a page that fits pins the grid's Height.
+    // Otherwise the grid is unpinned and the Example row gets a fixed height so the table still virtualizes.
+    private void ApplyStretchSizingCore(double availableHeight)
+    {
+
+        var hasHeight = !double.IsNaN(availableHeight) && availableHeight > 0;
+        var target = hasHeight ? Math.Max(0, availableHeight - _headerHeight - OuterGrid.Margin.Top - OuterGrid.Margin.Bottom) : 0;
+        OptionsRail.MaxRailHeight = hasHeight ? Math.Max(ExampleRowMinHeight, Math.Floor(target)) : double.PositiveInfinity;
+        var sourceVisible = SourceExpander.Visibility == Visibility.Visible;
+        var sourceExpanded = sourceVisible && SourceExpander.IsExpanded;
+        // Right after a collapse ActualHeight is still the expanded height.
+        var collapsedMeasured = SourceExpander.ActualHeight > 0 && SourceExpander.ActualHeight < CollapsedSourceEstimate * 2;
+        var sourceChrome = !sourceVisible ? 0
+            : sourceExpanded ? _expandedSourceChrome
+            : (collapsedMeasured ? SourceExpander.ActualHeight + SourceExpander.Margin.Top : CollapsedSourceEstimate);
+
+        if (_sourceFullScreen)
+        {
             ClearIfSet(OuterGrid, HeightProperty);
-            ClearIfSet(SourceContentScroller, MaxHeightProperty);
+            SetExampleRowHeight(new GridLength(0));
+            _sourceHeight = hasHeight ? Math.Max(MinSourceHeight, Math.Floor(target - sourceChrome - RowGapsHeight())) : double.NaN;
             return;
         }
 
-        var verticalMargin = OuterGrid.Margin.Top + OuterGrid.Margin.Bottom;
-        var target = Math.Max(0, availableHeight - verticalMargin);
-        var headerBlock = HeaderBlockHeight();
-        var sourceBlock = SourceExpander.Visibility == Visibility.Visible
-            ? (SourceExpander.IsExpanded || SourceExpander.ActualHeight <= 0
-                ? CollapsedSourceEstimate
-                : SourceExpander.ActualHeight + SourceExpander.Margin.Top)
-            : 0;
+        // Expanded, the code takes about half of the content height and the example the rest.
+        if (sourceExpanded && hasHeight)
+        {
+            _sourceHeight = Math.Max(MinSourceHeight, Math.Floor((availableHeight / 2) - sourceChrome));
+        }
 
-        var fits = !_isNarrow && headerBlock + _exampleMinHeight + sourceBlock <= target;
+        if (!StretchExample || !hasHeight)
+        {
+            SetExampleRowHeight(StretchExample && hasHeight
+                ? new GridLength(1, GridUnitType.Star)
+                : GridLength.Auto);
+            ClearIfSet(OuterGrid, HeightProperty);
+            if (hasHeight)
+            {
+                SetMaxHeight(SourceContentScroller, Math.Max(MinSourceHeight, target - sourceChrome));
+            }
+            else
+            {
+                ClearIfSet(SourceContentScroller, MaxHeightProperty);
+            }
+
+            return;
+        }
+
+        var gaps = RowGapsHeight();
+        var reservedCode = sourceExpanded ? _sourceHeight : 0;
+        var fits = !_isNarrow && gaps + _exampleMinHeight + sourceChrome + reservedCode <= target;
         if (fits)
         {
             SetExampleRowHeight(new GridLength(1, GridUnitType.Star));
@@ -445,31 +730,77 @@ public sealed partial class SamplePresenter : UserControl
                 OuterGrid.Height = target;
             }
 
-            // Cap the source content to what the pinned grid can spare once the Example row has
-            // its minimum and the title block is accounted for. Without the cap the expander's
-            // Auto row asks for the full height of both code blocks, overflows the pin, and is
-            // clipped with no way to scroll to it.
-            var spare = target - headerBlock - _exampleMinHeight - CollapsedSourceEstimate;
-            SetMaxHeight(SourceContentScroller, spare > MinSourceHeight ? spare : MinSourceHeight);
+            // Without the cap the expander's Auto row overflows the pin and is clipped with no way to scroll.
+            var spare = target - gaps - _exampleMinHeight - sourceChrome;
+            SetMaxHeight(SourceContentScroller, Math.Max(MinSourceHeight, Math.Floor(spare)));
         }
         else
         {
             ClearIfSet(OuterGrid, HeightProperty);
-            var exampleHeight = Math.Max(_exampleMinHeight, target - headerBlock - CollapsedSourceEstimate);
+            double exampleHeight;
+            double codeCap;
+            if (sourceExpanded)
+            {
+                exampleHeight = _exampleMinHeight;
+                codeCap = _isNarrow
+                    ? target - sourceChrome
+                    : target - _exampleMinHeight - sourceChrome - OuterGrid.RowSpacing;
+            }
+            else
+            {
+                exampleHeight = Math.Max(_exampleMinHeight, target - gaps - sourceChrome);
+                codeCap = target - sourceChrome;
+            }
+
             SetExampleRowHeight(new GridLength(Math.Floor(exampleHeight), GridUnitType.Pixel));
-            // The page scrolls now, but keep the code scroller bounded to the viewport so its
-            // own scrollbar stays reachable.
-            SetMaxHeight(SourceContentScroller, Math.Max(MinSourceHeight, target - CollapsedSourceEstimate));
+            SetMaxHeight(SourceContentScroller, Math.Max(MinSourceHeight, Math.Floor(codeCap)));
         }
     }
 
-    // Title + description + the spacer row + the Grid's row spacing (5 gaps between 6 rows).
-    private double HeaderBlockHeight()
+    // Scrolls the expanded block into view. Layout can settle for a moment after the first pass, so this
+    // re-runs for a short window; it only scrolls forward, so it never fights the user.
+    private void RevealSourceIfPending()
     {
-        var header = HeaderText.ActualHeight > 0 ? HeaderText.ActualHeight : 36;
-        var description = DescriptionText.ActualHeight > 0 ? DescriptionText.ActualHeight : 40;
-        return header + description + 8 + (OuterGrid.RowSpacing * 5);
+        if (_revealSourceQueued || Environment.TickCount64 > _revealSourceUntil)
+        {
+            return;
+        }
+
+        if (!SourceExpander.IsExpanded || SourceContentScroller.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        var chrome = SourceExpander.ActualHeight + SourceExpander.Margin.Top - SourceContentScroller.ActualHeight;
+        if (chrome > 0 && Math.Abs(chrome - _expandedSourceChrome) > 1)
+        {
+            _expandedSourceChrome = chrome;
+            InvalidateMeasure();
+            return;
+        }
+
+        // The scroller's extent includes the expanded block only after this pass.
+        _revealSourceQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _revealSourceQueued = false;
+            if (Environment.TickCount64 > _revealSourceUntil || !IsLoaded || !SourceExpander.IsExpanded)
+            {
+                return;
+            }
+
+            var top = SourceExpander.TransformToVisual(OuterGrid).TransformPoint(new Windows.Foundation.Point(0, 0)).Y
+                      + OuterGrid.Margin.Top;
+            var bottom = top + SourceExpander.ActualHeight + OuterGrid.Margin.Bottom;
+            var desired = Math.Min(bottom - OuterScroller.ViewportHeight, top - SourceExpander.Margin.Top);
+            if (desired > OuterScroller.VerticalOffset + 1)
+            {
+                OuterScroller.ChangeView(null, desired, null, disableAnimation: true);
+            }
+        });
     }
+
+    private double RowGapsHeight() => OuterGrid.RowSpacing * 2;
 
     private void SetExampleRowHeight(GridLength height)
     {
@@ -505,32 +836,27 @@ public sealed partial class SamplePresenter : UserControl
             InvalidateMeasure();
         }
 
-        // Below 900 px, drop the Options rail under the Example so the demo isn't squeezed.
-        // The Options rail then takes Row 4 (which was the source-expander row in wide
-        // mode), so we also have to move SourceExpander down to Row 5 to avoid both
-        // landing in the same cell. Without Options, keep the default wide placement
-        // with a collapsed Options column.
         if (isNarrow)
         {
-            Grid.SetRow(OptionsBorder, 4);
-            Grid.SetColumn(OptionsBorder, 0);
-            Grid.SetColumnSpan(OptionsBorder, 2);
-            OptionsBorder.Margin = new Thickness(0, 12, 0, 0);
+            OptionsRail.FillsSlot = false;
+            Grid.SetRow(OptionsRail, 1);
+            Grid.SetColumn(OptionsRail, 0);
+            Grid.SetColumnSpan(OptionsRail, 2);
+            OptionsRail.Margin = new Thickness(0, 12, 0, 0);
             // Collapse the right column to 0 so it doesn't reserve 320 px of dead space.
             OptionsColumn.Width = new GridLength(0);
-            // Push the source expander to Row 5 so it sits BELOW the reparented Options
-            // rail. Restore in wide mode.
-            Grid.SetRow(SourceExpander, 5);
+            Grid.SetRow(SourceExpander, 2);
         }
         else
         {
-            Grid.SetRow(OptionsBorder, 3);
-            Grid.SetColumn(OptionsBorder, 1);
-            Grid.SetColumnSpan(OptionsBorder, 1);
-            OptionsBorder.Margin = new Thickness(12, 0, 0, 0);
+            OptionsRail.FillsSlot = true;
+            Grid.SetRow(OptionsRail, 0);
+            Grid.SetColumn(OptionsRail, 1);
+            Grid.SetColumnSpan(OptionsRail, 1);
+            OptionsRail.Margin = new Thickness(12, 0, 0, 0);
             // Restore the fixed-width column for the wide layout.
             OptionsColumn.Width = hasOptions ? new GridLength(OptionsColumnWidth) : new GridLength(0);
-            Grid.SetRow(SourceExpander, 4);
+            Grid.SetRow(SourceExpander, 1);
         }
     }
 
@@ -545,9 +871,25 @@ public sealed partial class SamplePresenter : UserControl
                 using var stream = assembly.GetManifestResourceStream(resource);
                 if (stream is null) continue;
                 using var reader = new StreamReader(stream);
-                return reader.ReadToEnd();
+                return WithoutManualMarker(reader.ReadToEnd());
             }
         }
         throw new InvalidOperationException($"Snippet '{snippetName}' was not found in embedded resources.");
+    }
+
+    // The "snippet:manual" opt-out marker line is not part of the excerpt.
+    private static string WithoutManualMarker(string text)
+    {
+        var end = text.IndexOf('\n');
+        var first = (end < 0 ? text : text.Substring(0, end)).Trim();
+        if (first is not ("// snippet:manual" or "<!-- snippet:manual -->"))
+        {
+            return text;
+        }
+
+        var rest = end < 0 ? string.Empty : text.Substring(end + 1);
+        return rest.StartsWith("\r\n", StringComparison.Ordinal) ? rest.Substring(2)
+            : rest.StartsWith('\n') ? rest.Substring(1)
+            : rest;
     }
 }

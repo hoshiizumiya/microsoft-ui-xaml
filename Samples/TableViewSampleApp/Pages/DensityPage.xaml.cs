@@ -18,45 +18,49 @@ using TableViewDensity = Microsoft.UI.Xaml.Controls.Tabular.TableViewDensity;
 namespace TableViewSampleApp.Pages;
 
 /// <summary>
-/// Density: TableView.Density (Compact / Standard / Comfortable) switched live over text and
-/// read-only template cells, alongside grouping, whose headers keep a fixed height.
+/// Density: TableView.Density (Compact / Standard / Comfortable) switched live over text,
+/// read-only template cells and group headers.
 /// </summary>
-public sealed partial class DensityPage : Page
+public sealed partial class DensityPage : SamplePageBase
 {
     private readonly Queue<Person> _spares = new(PersonData.Take(60).Skip(40));
     private readonly List<Person> _stash = new();
-    private TableViewSource? _source;          // created ONCE; reshaped in place, never rebuilt
-    private string _appliedMode = "flat";      // written only after GroupBy/ClearGroupBy returns
-    private string _appliedKey = "Department";
 
     public DensityPage()
     {
-        _source = TableViewSource.From(People);
+        // <snippet>
+        Source = TableViewSource.From(People);     // created once; reshaped in place, never rebuilt
         InitializeComponent();
-        RefreshReadouts();
+        // </snippet>
+        PeopleTable.SelectionChanged += OnSelectionChanged;
+        InitializeSample(Status, Shaping.Attach(PeopleTable, Source));
     }
 
+    // <snippet>
     public ObservableCollection<Person> People { get; } = PersonData.Take(40);
+    // </snippet>
 
-    public TableViewSource? Source => _source;
-
-    private int MaxProbeIndex => People.Count + PersonData.Roles.Count;
+    // <snippet>
+    public TableViewSource Source { get; }
+    // </snippet>
 
     // ---- Density ------------------------------------------------------------------------
 
+    // <snippet>
     private void OnDensityChanged(object sender, SelectionChangedEventArgs e)
     {
-        // Fires during InitializeComponent (SelectedIndex="1"), when the table already uses the
-        // Standard default.
-        if (PeopleTable is null || DensitySelector is null || !IsLoaded)
-        {
-            return;
-        }
+        // Fires during InitializeComponent (SelectedIndex="1"), when the table already uses the // snippet:skip
+        // Standard default. // snippet:skip
+        if (PeopleTable is null || DensitySelector is null || !IsLoaded) // snippet:skip
+        { // snippet:skip
+            return; // snippet:skip
+        } // snippet:skip
 
-        var density = Enum.Parse<TableViewDensity>(SampleShaping.SelectedTag(DensitySelector, "Standard"));
+        var density = Enum.Parse<TableViewDensity>((string)((ComboBoxItem)((ComboBox)sender).SelectedItem).Tag);
         PeopleTable.Density = density;
         SetLastAction(string.Format(CultureInfo.CurrentCulture, "Density -> {0}", density));
     }
+    // </snippet>
 
     // ---- Actions ------------------------------------------------------------------------
 
@@ -68,7 +72,7 @@ public sealed partial class DensityPage : Page
             return;
         }
 
-        var key = _appliedMode == "grouped" ? _appliedKey : nameof(Person.Department);
+        var key = IsGrouped ? AppliedGroupKey : nameof(Person.Department);
         var from = SampleShaping.KeyOf(person, key);
         switch (key)
         {
@@ -107,8 +111,9 @@ public sealed partial class DensityPage : Page
         person.Department = selected.Department;
         person.Role = selected.Role;
         person.IsActive = selected.IsActive;
+        PersonData.ReportToDepartmentHead(person, People);
         People.Insert(People.IndexOf(selected) + 1, person);
-        SetLastAction(string.Format(CultureInfo.CurrentCulture, "Added {0} to {1}", person.FullName, SampleShaping.KeyOf(person, _appliedKey)));
+        SetLastAction(string.Format(CultureInfo.CurrentCulture, "Added {0} to {1}", person.FullName, SampleShaping.KeyOf(person, AppliedGroupKey)));
     }
 
     private void OnRemoveRowClick(object sender, RoutedEventArgs e)
@@ -120,7 +125,7 @@ public sealed partial class DensityPage : Page
         }
 
         People.Remove(person);
-        SetLastAction(string.Format(CultureInfo.CurrentCulture, "Removed {0} from {1}", person.FullName, SampleShaping.KeyOf(person, _appliedKey)));
+        SetLastAction(string.Format(CultureInfo.CurrentCulture, "Removed {0} from {1}", person.FullName, SampleShaping.KeyOf(person, AppliedGroupKey)));
     }
 
     private void OnToggleEmptyClick(object sender, RoutedEventArgs e)
@@ -148,117 +153,6 @@ public sealed partial class DensityPage : Page
 
     private void OnSelectionChanged(TableView sender, SelectionChangedEventArgs args)
     {
-        if (!SampleShaping.IsReselecting)
-        {
-            RefreshReadouts();
-        }
-    }
-
-    private void RefreshReadouts()
-    {
-        if (RowsText is null || DensityText is null)
-        {
-            return;
-        }
-
-        RowsText.Text = SampleShaping.RowCountText(People.Count);
-        DensityText.Text = PeopleTable.Density.ToString();
-    }
-
-    #region Sample scaffolding (generic; see FIX-PLAN §6)
-
-    private void OnShapingModeChanged(object sender, SelectionChangedEventArgs e) => ApplyShaping(announce: true);
-
-    private void OnGroupKeyChanged(object sender, SelectionChangedEventArgs e) => ApplyShaping(announce: true);
-
-    private void ApplyShaping(bool announce)
-    {
-        // Fires during InitializeComponent (each selector's SelectedIndex="0"), before the
-        // later-declared elements exist. Guard every element this path touches.
-        if (_source is null || PeopleTable is null || ShapingModeSelector is null || GroupKeySelector is null
-            || ExpandAllButton is null || CollapseAllButton is null || ShapingModeText is null)
-        {
-            return;
-        }
-
-        var mode = SampleShaping.SelectedTag(ShapingModeSelector, "flat");
-        var key = SampleShaping.SelectedTag(GroupKeySelector, "Department");
-        var selected = PeopleTable.SelectedItem;
-
-        switch (mode)
-        {
-            case "grouped":
-                // The key selector receives the ROW; the identity selector receives the KEY.
-                _source.GroupBy(item => SampleShaping.KeyOf(item as Person, key), SampleShaping.GroupIdentity);
-                break;
-            // case "hierarchy":
-            // case "groupedHierarchy":
-            //     Hierarchical (tree) rows are not available in this release, so the two matching
-            //     ComboBoxItems ship disabled. TableViewSource and TableView have no hierarchy
-            //     member today. When hierarchy ships, apply it to this same source here, composed
-            //     with the GroupBy stage above rather than replacing it, and set _appliedMode only
-            //     after the call returns.
-            default:
-                _source.ClearGroupBy();
-                mode = "flat";
-                break;
-        }
-
-        _appliedMode = mode;
-        _appliedKey = key;
-
-        // Re-applying GroupBy can drop the selection when the selected row changed group.
-        SampleShaping.Reselect(PeopleTable, selected, MaxProbeIndex, RefreshReadouts);
-
-        UpdateShapingGating();
-        if (announce)
-        {
-            SetLastAction(mode == "grouped"
-                ? string.Format(CultureInfo.CurrentCulture, "Shaping -> Grouped by {0}", SampleShaping.Label(GroupKeySelector))
-                : "Shaping -> Flat");
-        }
-    }
-
-    // Call after ANY write to the grouped-on property: from an action or from an in-cell edit.
-    private void ReapplyIfGroupedOn(string? propertyName)
-    {
-        if (_appliedMode == "grouped" && propertyName == _appliedKey)
-        {
-            ApplyShaping(announce: false);
-        }
-    }
-
-    private void UpdateShapingGating()
-    {
-        var grouped = _appliedMode == "grouped";
-        GroupKeySelector.IsEnabled = grouped;
-        ExpandAllButton.IsEnabled = grouped;
-        CollapseAllButton.IsEnabled = grouped;
-        ShapingModeText.Text = SampleShaping.ShapingText(grouped, GroupKeySelector);
-    }
-
-    private void OnExpandAllClick(object sender, RoutedEventArgs e)
-    {
-        PeopleTable.ExpandAllGroups();
-        SetLastAction("Expanded all groups");
-    }
-
-    private void OnCollapseAllClick(object sender, RoutedEventArgs e)
-    {
-        PeopleTable.CollapseAllGroups();
-        SetLastAction("Collapsed all groups");
-    }
-
-    // The only writer of LastActionText.
-    private void SetLastAction(string message)
-    {
-        if (LastActionText is not null)
-        {
-            LastActionText.Text = message;
-        }
-
         RefreshReadouts();
     }
-
-    #endregion
 }

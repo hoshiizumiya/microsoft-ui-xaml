@@ -5,6 +5,8 @@ using System;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
@@ -13,7 +15,6 @@ using TableViewSampleApp.Helpers;
 using TableViewSampleApp.Models;
 using TableViewColumn = Microsoft.UI.Xaml.Controls.Tabular.TableViewColumn;
 using TableViewTemplateColumn = Microsoft.UI.Xaml.Controls.Tabular.TableViewTemplateColumn;
-using TableViewTextColumn = Microsoft.UI.Xaml.Controls.Tabular.TableViewTextColumn;
 
 namespace TableViewSampleApp.Pages;
 
@@ -22,13 +23,13 @@ namespace TableViewSampleApp.Pages;
 ///   * Width: the intent, as Pixel, Auto, Star, or a Mixed layout.
 ///   * MinWidth / MaxWidth: clamp bounds driven live from sliders.
 ///   * ActualWidth (read-only): the rendered, clamped value.
-///   * CanResize: one column opts out of the per-header resize gripper.
+///   * CanUserResize: one column opts out of the per-header resize gripper.
 ///   * CanUserResizeColumns: the table-level gate for every gripper at once.
 ///
 /// Dragging a header edge and moving the sliders both change ActualWidth; the readout follows
 /// TableViewColumn.ActualWidthProperty, so both paths show up in it after layout.
 /// </summary>
-public sealed partial class ColumnLayoutPage : Page
+public sealed partial class ColumnLayoutPage : SamplePageBase
 {
     private const string PlaygroundMode = "Playground";
     private const string LockedRoleHeader = "Role (locked)";
@@ -40,27 +41,29 @@ public sealed partial class ColumnLayoutPage : Page
     public ColumnLayoutPage()
     {
         InitializeComponent();
-        Loaded += OnPageLoaded;
-        Unloaded += OnPageUnloaded;
+        InitializeSample(Status);
+        TrackLifetime(ApplySelectedMode, () => SetActiveColumn(null));
     }
 
+    // <snippet>
     public ObservableCollection<Person> People { get; } = PersonData.Take(40);
-
-    private void OnPageLoaded(object sender, RoutedEventArgs e) => ApplySelectedMode();
-
-    private void OnPageUnloaded(object sender, RoutedEventArgs e) => SetActiveColumn(null);
+    // </snippet>
 
     // ---- Column factories ---------------------------------------------------------------
 
-    private static TableViewTextColumn Text(string header, string path, GridLength width) =>
+    // <snippet>
+    // A text column shows the property through DisplayMemberBinding.
+    private static TableViewColumn Text(string header, string path, GridLength width) =>
         new()
         {
             Header = header,
-            Binding = new Binding { Path = new PropertyPath(path) },
+            DisplayMemberBinding = new Binding { Path = new PropertyPath(path) },
             Width = width,
             CanSort = false,
         };
+    // </snippet>
 
+    // <snippet>
     // Template columns use the shared cells from Templates\PersonCellTemplates.xaml.
     private static TableViewTemplateColumn Templated(string header, string templateKey, GridLength width) =>
         new()
@@ -70,18 +73,27 @@ public sealed partial class ColumnLayoutPage : Page
             Width = width,
             CanSort = false,
         };
+    // </snippet>
 
-    private static TableViewTextColumn LockedRole(GridLength width)
+    // <snippet>
+    private static TableViewColumn LockedRole(GridLength width)
     {
         var column = Text(LockedRoleHeader, nameof(Person.Role), width);
         // Per-column opt-out of the resize gripper. Setting Width from code still applies.
-        column.CanResize = false;
+        column.CanUserResize = false;
         return column;
     }
+    // </snippet>
 
+    // <snippet>
     private static GridLength Auto() => new(1, GridUnitType.Auto);
+    // </snippet>
+    // <snippet>
     private static GridLength Star(double factor = 1) => new(factor, GridUnitType.Star);
+    // </snippet>
+    // <snippet>
     private static GridLength Px(double px) => new(px, GridUnitType.Pixel);
+    // </snippet>
 
     // ---- Width intent -------------------------------------------------------------------
 
@@ -94,6 +106,7 @@ public sealed partial class ColumnLayoutPage : Page
         }
 
         ApplySelectedMode();
+        AnnounceModeDescription();
         SetLastAction(string.Format(CultureInfo.CurrentCulture, "Width intent -> {0}", SampleShaping.Label(WidthModeSelector)));
     }
 
@@ -103,6 +116,18 @@ public sealed partial class ColumnLayoutPage : Page
         var previousHeader = _activeColumn?.Header?.ToString();
 
         SetActiveColumn(null);
+        BuildColumns(mode);
+        ModeDescription.Text = DescribeMode(mode);
+
+        PopulateColumnSelector(previousHeader);
+        ApplyCanUserResizeColumns();
+        RefreshReadouts();
+    }
+
+    // <snippet>
+    // Each width intent gets new columns: a column's Auto width is measured afresh only when the column is added.
+    private void BuildColumns(string mode)
+    {
         WidthsTable.Columns.Clear();
 
         switch (mode)
@@ -113,7 +138,6 @@ public sealed partial class ColumnLayoutPage : Page
                 WidthsTable.Columns.Add(Templated("Department", "DepartmentChipTemplate", Auto()));
                 WidthsTable.Columns.Add(Text("Last name", nameof(Person.LastName), Auto()));
                 WidthsTable.Columns.Add(Text("Email", nameof(Person.Email), Auto()));
-                ModeDescription.Text = "Auto: every column sizes to its header and the widest cell on screen, including the Department chip template. Only realized rows are measured, so scrolling can widen a column, and when the columns need less than the table an empty band is left on the right.";
                 break;
 
             case "Star":
@@ -121,7 +145,6 @@ public sealed partial class ColumnLayoutPage : Page
                 WidthsTable.Columns.Add(LockedRole(Star(2)));
                 WidthsTable.Columns.Add(Text("Department", nameof(Person.Department), Star(1)));
                 WidthsTable.Columns.Add(Text("Email", nameof(Person.Email), Star(3)));
-                ModeDescription.Text = "Star: the columns share the table width by factor, so Email (3*) gets three times First name (1*). There is no empty band and no horizontal scrolling.";
                 break;
 
             case "Pixel":
@@ -133,7 +156,6 @@ public sealed partial class ColumnLayoutPage : Page
                 WidthsTable.Columns.Add(Text("Email", nameof(Person.Email), Px(320)));
                 WidthsTable.Columns.Add(Text("Department", nameof(Person.Department), Px(220)));
                 WidthsTable.Columns.Add(Text("Bio", nameof(Person.Bio), Px(520)));
-                ModeDescription.Text = "Pixel: every column has a fixed width, whatever its content. The total is wider than the table, so the body scrolls horizontally and the header stays in step with it.";
                 break;
 
             case "Mixed":
@@ -142,7 +164,6 @@ public sealed partial class ColumnLayoutPage : Page
                 WidthsTable.Columns.Add(Text("Department", nameof(Person.Department), Star(1)));
                 WidthsTable.Columns.Add(Text("Email", nameof(Person.Email), Star(2)));
                 WidthsTable.Columns.Add(Text("Bio", nameof(Person.Bio), Star(3)));
-                ModeDescription.Text = "Mixed: the Auto and Pixel columns are sized first, then the Star columns split what is left by factor.";
                 break;
 
             default:
@@ -152,14 +173,25 @@ public sealed partial class ColumnLayoutPage : Page
                 WidthsTable.Columns.Add(Templated("Join date", "JoinDatePickerTemplate", Px(200)));
                 WidthsTable.Columns.Add(Text("Department", nameof(Person.Department), Px(140)));
                 WidthsTable.Columns.Add(Text("Email", nameof(Person.Email), Px(220)));
-                ModeDescription.Text = "Playground: fixed Pixel widths you change with the sliders below. The Join date column holds a full date picker in 200 px, so it clips until Width passes about 310.";
                 break;
         }
-
-        PopulateColumnSelector(previousHeader);
-        ApplyCanUserResizeColumns();
-        RefreshReadouts();
     }
+    // </snippet>
+
+    private static string DescribeMode(string mode) => mode switch
+    {
+        "Auto" => "Auto: every column sizes to its header and the widest realized cell, including the Department chip template. Only realized rows are measured, so scrolling can widen a column, and when the columns need less than the table an empty band is left on the right.",
+        "Star" => "Star: the columns share the table width by factor, so Email (3*) gets three times First name (1*). There is no empty band and no horizontal scrolling.",
+        "Pixel" => "Pixel: every column has a fixed width, whatever its content. The total is wider than the table, so the body scrolls horizontally and the header stays in step with it.",
+        "Mixed" => "Mixed: the Auto and Pixel columns are sized first, then the Star columns split what is left by factor.",
+        _ => "Playground: fixed Pixel widths you change with the sliders below. The Join date column holds a full date picker in 200 px, so it clips until Width passes about 310.",
+    };
+
+    // TextBlock does not raise LiveRegionChanged on a text change; raise it for the user's mode change only.
+    private void AnnounceModeDescription() =>
+        (FrameworkElementAutomationPeer.FromElement(ModeDescription)
+            ?? FrameworkElementAutomationPeer.CreatePeerForElement(ModeDescription))
+            ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
 
     private void PopulateColumnSelector(string? preferredHeader)
     {
@@ -228,6 +260,7 @@ public sealed partial class ColumnLayoutPage : Page
         RefreshReadouts();
     }
 
+
     // Push the column's current values into the sliders without echoing back into the column.
     private void SeedSliders()
     {
@@ -251,11 +284,15 @@ public sealed partial class ColumnLayoutPage : Page
         finally
         {
             _suppressSliderHandlers = false;
+            DescribePixels(MinWidthSlider, MinWidthSlider.Value);
+            DescribePixels(WidthSlider, WidthSlider.Value);
+            DescribePixels(MaxWidthSlider, MaxWidthSlider.Value);
         }
     }
 
     private void OnMinWidthSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
+        DescribePixels((Slider)sender, e.NewValue);
         if (_suppressSliderHandlers || _activeColumn is null)
         {
             return;
@@ -267,6 +304,7 @@ public sealed partial class ColumnLayoutPage : Page
 
     private void OnWidthSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
+        DescribePixels((Slider)sender, e.NewValue);
         if (_suppressSliderHandlers || _activeColumn is null)
         {
             return;
@@ -278,6 +316,7 @@ public sealed partial class ColumnLayoutPage : Page
 
     private void OnMaxWidthSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
+        DescribePixels((Slider)sender, e.NewValue);
         if (_suppressSliderHandlers || _activeColumn is null)
         {
             return;
@@ -286,6 +325,10 @@ public sealed partial class ColumnLayoutPage : Page
         _activeColumn.MaxWidth = e.NewValue;
         SetLastAction(string.Format(CultureInfo.CurrentCulture, "MaxWidth of {0} -> {1:N0}", _activeColumn.Header, e.NewValue));
     }
+
+    // Narrator reads a Slider's value as a percentage of its range; ItemStatus carries the pixels.
+    private static void DescribePixels(Slider slider, double value) =>
+        AutomationProperties.SetItemStatus(slider, string.Format(CultureInfo.CurrentCulture, "{0:N0} pixels", value));
 
     // ---- Resize gates -------------------------------------------------------------------
 
@@ -301,14 +344,18 @@ public sealed partial class ColumnLayoutPage : Page
         SetLastAction(string.Format(CultureInfo.CurrentCulture, "CanUserResizeColumns -> {0}", WidthsTable.CanUserResizeColumns));
     }
 
+    // <snippet>
     private void ApplyCanUserResizeColumns() =>
         WidthsTable.CanUserResizeColumns = CanUserResizeColumnsToggle.IsOn;
+    // </snippet>
 
     // ---- Actions ------------------------------------------------------------------------
     //
     // Autosize is GridUnitType.Auto: the control sizes the column from its realized content.
 
+    // <snippet>
     private static void Autosize(TableViewColumn column) => column.Width = Auto();
+    // </snippet>
 
     private void OnAutosizeSelectedClick(object sender, RoutedEventArgs e)
     {
@@ -373,53 +420,4 @@ public sealed partial class ColumnLayoutPage : Page
         };
         WidthsTable.LayoutUpdated += handler;
     }
-
-    private void RefreshReadouts()
-    {
-        if (WidthReadoutText is null || ClampText is null || SelectedColumnText is null || RowsText is null || ResizeStateText is null || WidthsTable is null)
-        {
-            return;
-        }
-
-        RowsText.Text = SampleShaping.RowCountText(People.Count);
-
-        if (_activeColumn is { } column)
-        {
-            SelectedColumnText.Text = column.Header?.ToString() ?? "(unnamed)";
-            var width = column.Width.GridUnitType switch
-            {
-                GridUnitType.Auto => "Auto",
-                GridUnitType.Star => string.Format(CultureInfo.CurrentCulture, "{0:0.##}* (Star)", column.Width.Value),
-                _ => string.Format(CultureInfo.CurrentCulture, "{0:N0} px", column.Width.Value),
-            };
-            WidthReadoutText.Text = string.Format(CultureInfo.CurrentCulture, "{0} / {1:N0}", width, column.ActualWidth);
-            ClampText.Text = string.Format(CultureInfo.CurrentCulture, "{0:N0} / {1}",
-                column.MinWidth, double.IsInfinity(column.MaxWidth) ? "none" : column.MaxWidth.ToString("N0", CultureInfo.CurrentCulture));
-        }
-        else
-        {
-            SelectedColumnText.Text = "(none)";
-            WidthReadoutText.Text = "-";
-            ClampText.Text = "-";
-        }
-
-        var tableGate = WidthsTable.CanUserResizeColumns ? "CanUserResizeColumns on" : "CanUserResizeColumns off (every gripper)";
-        var columnGate = _activeColumn is null ? string.Empty : _activeColumn.CanResize ? "; CanResize on" : "; CanResize off";
-        ResizeStateText.Text = tableGate + columnGate;
-    }
-
-    #region Sample scaffolding (generic; see FIX-PLAN §6)
-
-    // The only writer of LastActionText.
-    private void SetLastAction(string message)
-    {
-        if (LastActionText is not null)
-        {
-            LastActionText.Text = message;
-        }
-
-        RefreshReadouts();
-    }
-
-    #endregion
 }

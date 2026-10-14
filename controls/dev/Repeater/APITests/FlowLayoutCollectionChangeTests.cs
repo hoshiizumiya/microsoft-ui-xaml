@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the project root for license information.
 
 using Microsoft.UI.Xaml.Tests.MUXControls.ApiTests.RepeaterTests.Common;
@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
+using Microsoft.UI.Xaml.Media;
 using System.Threading;
 using Common;
 
@@ -426,12 +427,290 @@ namespace Microsoft.UI.Xaml.Tests.MUXControls.ApiTests.RepeaterTests
             });
         }
 
+        // Scenario: raise Replace notifications whose old and new item counts differ, inside and after the realized
+        //           range.
+        // Expected: later realized elements move to their new indexes (ElementIndexChanged) and keep the right data.
+        // A failure means: replacing items could show wrong data in realized elements.
         [TestMethod]
-        [TestProperty("Ignore", "True")] // Disabled as per tracking issue #3125
+        [TestProperty("Description", "Verifies Replace notifications whose old and new item counts differ shift the indexes of the following realized elements and keep the element-to-data mapping correct.")]
         public void ReplaceMultipleItems()
         {
-            // TODO: Lower prioirty scenario. Tracked by work item: 9738020
-            throw new NotImplementedException();
+            RunOnUIThread.Execute(() =>
+            {
+                var dataSource = new CustomItemsSource(Enumerable.Range(0, 10).ToList());
+                var repeater = SetupRepeater(dataSource);
+                var indexChanges = new List<Tuple<int, int>>();
+                repeater.ElementIndexChanged += (sender, args) => indexChanges.Add(Tuple.Create(args.OldIndex, args.NewIndex));
+
+                var realized = VerifyRealizedRange(repeater, dataSource);
+                Verify.AreEqual(3, realized);
+
+                Log.Comment("Replace 1 item with 3 items at index 0, in the realized range: realized items 1 and 2 move to 3 and 4.");
+                dataSource.Replace(index: 0, oldCount: 1, newCount: 3, reset: false);
+                LogIndexChanges(indexChanges);
+                Verify.IsTrue(indexChanges.Contains(Tuple.Create(1, 3)));
+                Verify.IsTrue(indexChanges.Contains(Tuple.Create(2, 4)));
+                Verify.AreEqual(2, indexChanges.Count);
+                repeater.UpdateLayout();
+                Verify.AreEqual(12, dataSource.Inner.Count);
+                realized = VerifyRealizedRange(repeater, dataSource);
+                Verify.AreEqual(3, realized);
+
+                Log.Comment("Replace 2 items with 1 item at index 0, in the realized range: realized item 2 moves to 1.");
+                indexChanges.Clear();
+                dataSource.Replace(index: 0, oldCount: 2, newCount: 1, reset: false);
+                LogIndexChanges(indexChanges);
+                Verify.AreEqual(1, indexChanges.Count);
+                Verify.AreEqual(Tuple.Create(2, 1), indexChanges[0]);
+                repeater.UpdateLayout();
+                Verify.AreEqual(11, dataSource.Inner.Count);
+                realized = VerifyRealizedRange(repeater, dataSource);
+                Verify.AreEqual(3, realized);
+
+                Log.Comment("Replace 1 item with 4 items after the realized range: realized elements keep their indexes.");
+                indexChanges.Clear();
+                var before = Enumerable.Range(0, 3).Select(i => repeater.TryGetElement(i)).ToList();
+                dataSource.Replace(index: 8, oldCount: 1, newCount: 4, reset: false);
+                Verify.AreEqual(0, indexChanges.Count);
+                repeater.UpdateLayout();
+                Verify.AreEqual(14, dataSource.Inner.Count);
+                for (int i = 0; i < 3; i++)
+                {
+                    Verify.AreSame(before[i], repeater.TryGetElement(i));
+                }
+                realized = VerifyRealizedRange(repeater, dataSource);
+                Verify.AreEqual(3, realized);
+            });
+        }
+
+        // Scenario: remove an item, replace the first one, lay out, then insert between two still-realized elements.
+        // Expected: the realized element after the insert moves to its new index and keeps the right data.
+        [TestMethod]
+        [TestProperty("Description", "Verifies an insert after a remove and a replace moves the following realized elements to their new indexes.")]
+        public void InsertAfterRemoveAndReplaceShiftsRealizedElements()
+        {
+            VerifyInsertAfterRemoveAndReplace(() => new StackLayout());
+        }
+
+        [TestMethod]
+        [TestProperty("Description", "Same as InsertAfterRemoveAndReplaceShiftsRealizedElements with a UniformGridLayout.")]
+        public void InsertAfterRemoveAndReplaceShiftsRealizedElementsInUniformGridLayout()
+        {
+            VerifyInsertAfterRemoveAndReplace(() => new UniformGridLayout());
+        }
+
+        [TestMethod]
+        [TestProperty("Description", "Same as InsertAfterRemoveAndReplaceShiftsRealizedElements with a FlowLayout.")]
+        public void InsertAfterRemoveAndReplaceShiftsRealizedElementsInFlowLayout()
+        {
+            VerifyInsertAfterRemoveAndReplace(() => new FlowLayout());
+        }
+
+        private void VerifyInsertAfterRemoveAndReplace(Func<VirtualizingLayout> createLayout)
+        {
+            RunOnUIThread.Execute(() =>
+            {
+                var dataSource = new CustomItemsSource(Enumerable.Range(0, 3).ToList());
+                var repeater = SetupRepeater(dataSource, createLayout());
+                Verify.AreEqual("0,1,2", RealizedTexts(repeater, dataSource));
+
+                dataSource.Remove(index: 2, count: 1, reset: false);
+                dataSource.Replace(index: 0, oldCount: 1, newCount: 1, reset: false);
+                repeater.UpdateLayout();
+                Verify.AreEqual("10000,1", RealizedTexts(repeater, dataSource));
+
+                dataSource.Insert(index: 1, count: 1, reset: false);
+                repeater.UpdateLayout();
+                Verify.AreEqual("10000,1000,1", RealizedTexts(repeater, dataSource));
+            });
+        }
+
+        // Scenario: replace the first two items with one, lay out, then insert ahead of the last realized element.
+        // Expected: the realized element after the insert moves to its new index and keeps the right data.
+        [TestMethod]
+        [TestProperty("Description", "Verifies an insert after an unequal-count replace moves the following realized elements to their new indexes.")]
+        public void InsertAfterShrinkingReplaceShiftsRealizedElements()
+        {
+            VerifyInsertAfterShrinkingReplace(() => new StackLayout());
+        }
+
+        [TestMethod]
+        [TestProperty("Description", "Same as InsertAfterShrinkingReplaceShiftsRealizedElements with a UniformGridLayout.")]
+        public void InsertAfterShrinkingReplaceShiftsRealizedElementsInUniformGridLayout()
+        {
+            VerifyInsertAfterShrinkingReplace(() => new UniformGridLayout());
+        }
+
+        [TestMethod]
+        [TestProperty("Description", "Same as InsertAfterShrinkingReplaceShiftsRealizedElements with a FlowLayout.")]
+        public void InsertAfterShrinkingReplaceShiftsRealizedElementsInFlowLayout()
+        {
+            VerifyInsertAfterShrinkingReplace(() => new FlowLayout());
+        }
+
+        private void VerifyInsertAfterShrinkingReplace(Func<VirtualizingLayout> createLayout)
+        {
+            RunOnUIThread.Execute(() =>
+            {
+                var dataSource = new CustomItemsSource(Enumerable.Range(0, 5).ToList());
+                var elementFactory = new RecyclingElementFactory() { RecyclePool = new RecyclePool() };
+                elementFactory.Templates["Item"] = SharedHelpers.GetDataTemplate(@"<TextBlock Text='{Binding}' Height='30' />");
+                ScrollViewer scrollViewer = null;
+                var repeater = SetupRepeater(dataSource, elementFactory, ref scrollViewer, createLayout());
+                Verify.AreEqual("0,1,2,3,4", RealizedTexts(repeater, dataSource));
+
+                dataSource.Replace(index: 0, oldCount: 2, newCount: 1, reset: false);
+                repeater.UpdateLayout();
+                Verify.AreEqual("10000,2,3,4", RealizedTexts(repeater, dataSource));
+
+                dataSource.Insert(index: 3, count: 1, reset: false);
+                repeater.UpdateLayout();
+                Verify.AreEqual("10000,2,3,1000,4", RealizedTexts(repeater, dataSource));
+                for (int i = 0; i < VisualTreeHelper.GetChildrenCount(repeater); i++)
+                {
+                    var child = (TextBlock)VisualTreeHelper.GetChild(repeater, i);
+                    var index = repeater.GetElementIndex(child);
+                    if (index >= 0)
+                    {
+                        Verify.AreEqual(dataSource.Inner[index].ToString(), child.Text, $"Element at index {index} shows its item.");
+                    }
+                }
+            });
+        }
+
+        // Scenario: with unique ids, remove an item, then a stable reset reuses the realized elements; insert ahead of them.
+        // Expected: every realized element shows the item at its index.
+        [TestMethod]
+        [TestProperty("Description", "Verifies an insert after a remove and a stable (IKeyIndexMapping) reset moves the following realized elements to their new indexes.")]
+        public void InsertAfterRemoveAndStableResetShiftsRealizedElements()
+        {
+            RunOnUIThread.Execute(() =>
+            {
+                var dataSource = new CustomItemsSourceWithUniqueId(Enumerable.Range(0, 3).ToList());
+                var repeater = SetupRepeater(dataSource);
+                Verify.AreEqual("0,1,2", RealizedTexts(repeater, dataSource));
+
+                dataSource.Remove(index: 2, count: 1, reset: false);
+                dataSource.Inner.Reverse();
+                dataSource.GetAtCallCount = 0;
+                dataSource.Reset();
+                repeater.UpdateLayout();
+                Verify.AreEqual(0, dataSource.GetAtCallCount, "A stable reset reuses the realized elements.");
+                Verify.AreEqual(string.Join(",", dataSource.Inner), RealizedTexts(repeater, dataSource));
+
+                dataSource.Insert(index: 1, count: 1, reset: false);
+                repeater.UpdateLayout();
+                Verify.AreEqual(string.Join(",", dataSource.Inner), RealizedTexts(repeater, dataSource));
+            });
+        }
+
+        // The text of the element realized at each index, "-" where none is.
+        private static string RealizedTexts(ItemsRepeater repeater, CustomItemsSource dataSource)
+            => string.Join(",", Enumerable.Range(0, dataSource.Inner.Count).Select(i => (repeater.TryGetElement(i) as TextBlock)?.Text ?? "-"));
+
+        private static void LogIndexChanges(List<Tuple<int, int>> indexChanges)
+        {
+            Log.Comment("ElementIndexChanged: " + string.Join(",", indexChanges.Select(c => $"{c.Item1}->{c.Item2}")));
+        }
+
+        // Scenario: scroll a 3-column UniformGridLayout down, then insert an item at index 0.
+        // Expected: every realized item is still placed in its own grid cell (column = index mod 3).
+        // Ignored: reproduces grid items being misplaced after an insert while scrolled (PC-GRID-ANCHOR-INSERT);
+        //          currently fails because rows are shifted out of their columns.
+        [TestMethod]
+
+        [TestProperty("Ignore", "True")] // Product concern PC-GRID-ANCHOR-INSERT (bug pending): after an insert before a scrolled anchor, UniformGridLayout places items outside their grid cells.
+        [TestProperty("Description", "Verifies a scrolled UniformGridLayout keeps every realized item in its grid cell after an insert at index 0 shifts the scroll anchor away from the start of its row.")]
+        public void ValidateGridPlacementAfterInsertBeforeScrolledAnchor()
+        {
+            const int columns = 3;
+            const double cellSize = 100.0;
+            var dataSource = (CustomItemsSource)null;
+            RunOnUIThread.Execute(() => dataSource = new CustomItemsSource(Enumerable.Range(0, 60).ToList()));
+            ScrollViewer scrollViewer = null;
+            ItemsRepeater repeater = null;
+            var viewChangedEvent = new ManualResetEvent(false);
+
+            RunOnUIThread.Execute(() =>
+            {
+                var elementFactory = new RecyclingElementFactory() { RecyclePool = new RecyclePool() };
+                elementFactory.Templates["Item"] = SharedHelpers.GetDataTemplate(@"<TextBlock Text='{Binding}' Width='100' Height='100' />");
+                repeater = new ItemsRepeater() {
+                    ItemsSource = dataSource,
+                    ItemTemplate = elementFactory,
+                    Layout = new UniformGridLayout() { MinItemWidth = cellSize, MinItemHeight = cellSize, MaximumRowsOrColumns = columns },
+                    VerticalCacheLength = 0,
+                    HorizontalCacheLength = 0
+                };
+                scrollViewer = new ScrollViewer() {
+                    Content = repeater,
+                    Width = columns * cellSize,
+                    Height = 300,
+                    VerticalAnchorRatio = 0.0
+                };
+                scrollViewer.ViewChanged += (sender, args) =>
+                {
+                    if (!args.IsIntermediate)
+                    {
+                        viewChangedEvent.Set();
+                    }
+                };
+                Content = scrollViewer;
+                Content.UpdateLayout();
+                scrollViewer.ChangeView(null, 1050, null, disableAnimation: true);
+            });
+
+            Verify.IsTrue(viewChangedEvent.WaitOne(DefaultWaitTime), "Waiting for ViewChanged.");
+            IdleSynchronizer.Wait();
+
+            RunOnUIThread.Execute(() =>
+            {
+                Verify.IsNull(repeater.TryGetElement(0), "Item 0 is scrolled out of the realized range.");
+                VerifyGridPlacement(repeater, dataSource, columns, cellSize);
+
+                Log.Comment("Insert one item at index 0.");
+                dataSource.Insert(index: 0, count: 1, reset: false);
+                repeater.UpdateLayout();
+            });
+
+            IdleSynchronizer.Wait();
+            RunOnUIThread.Execute(() => repeater.UpdateLayout());
+            IdleSynchronizer.Wait();
+
+            RunOnUIThread.Execute(() =>
+            {
+                Log.Comment($"VerticalOffset after insert: {scrollViewer.VerticalOffset}");
+                int realized = VerifyGridPlacement(repeater, dataSource, columns, cellSize);
+                Verify.IsGreaterThanOrEqual(realized, columns * 3, "At least the visible rows are realized.");
+            });
+        }
+
+        private int VerifyGridPlacement(ItemsRepeater repeater, CustomItemsSource dataSource, int columns, double cellSize)
+        {
+            int realized = 0;
+            int first = -1;
+            int last = -1;
+            for (int i = 0; i < dataSource.Inner.Count; i++)
+            {
+                var element = repeater.TryGetElement(i) as TextBlock;
+                if (element == null)
+                {
+                    continue;
+                }
+
+                realized++;
+                first = first == -1 ? i : first;
+                last = i;
+                Verify.AreEqual(dataSource.GetAt(i).ToString(), element.Text, $"Item {i} data");
+                var offset = element.TransformToVisual(repeater).TransformPoint(new global::Windows.Foundation.Point(0, 0));
+                Log.Comment($"Item {i} '{element.Text}' at ({offset.X}, {offset.Y})");
+                Verify.AreEqual((i % columns) * cellSize, offset.X, $"Item {i} X");
+                Verify.AreEqual((i / columns) * cellSize, offset.Y, $"Item {i} Y");
+            }
+
+            Log.Comment($"Realized range: [{first}, {last}], count {realized}");
+            Verify.AreEqual(last - first + 1, realized, "The realized range is contiguous.");
+            return realized;
         }
 
         [TestMethod]

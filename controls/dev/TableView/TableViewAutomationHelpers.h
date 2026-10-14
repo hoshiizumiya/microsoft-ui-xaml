@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -14,6 +15,9 @@
 #include "ResourceAccessor.h"
 #include "Utils.h"
 
+#include <UIAutomationCore.h>
+#include <UIAutomationCoreApi.h>
+
 // Shared helpers for the TableView automation peers, so the visible-column and column-header-string
 // logic lives in one place instead of being copy-pasted across the peer translation units. Assumes
 // pch.h (winrt type aliases) is included first, per the TableView header convention.
@@ -21,9 +25,18 @@
 class TableViewTrackedItemIdentity
 {
 public:
+    void Reset() noexcept
+    {
+        m_hasItem = false;
+        m_isNull = false;
+        m_weakItem = nullptr;
+        m_strongItem = nullptr;
+    }
+
     void Track(winrt::IInspectable const& item)
     {
-        m_hasItem = static_cast<bool>(item);
+        m_hasItem = true;
+        m_isNull = !item;
         m_weakItem = winrt::weak_ref<winrt::IInspectable>{ nullptr };
         m_strongItem = nullptr;
 
@@ -57,15 +70,185 @@ public:
 
     bool SameIdentityAs(winrt::IInspectable const& candidate) const
     {
+        if (m_hasItem && m_isNull)
+        {
+            return !candidate;
+        }
         auto const item = Resolve();
         return candidate && item && TableView::SameInspectableIdentity(candidate, item);
     }
 
 private:
     bool m_hasItem{ false };
+    bool m_isNull{ false };
     winrt::weak_ref<winrt::IInspectable> m_weakItem{ nullptr };
     winrt::IInspectable m_strongItem{ nullptr };
 };
+
+// A stale provider must fail rather than report coordinates that now belong to another element.
+[[noreturn]] inline void ThrowElementNotAvailable()
+{
+    throw winrt::hresult_error(UIA_E_ELEMENTNOTAVAILABLE);
+}
+
+inline void EnsureCanAddRowToSelection(TableView& table, int32_t index)
+{
+    // The selection model is authoritative while selection observers are running.
+    if (!table.CanSelectMultipleRows() && table.SelectedIndexInternal() >= 0 &&
+        !table.IsSelected(index))
+    {
+        throw winrt::hresult_error(UIA_E_INVALIDOPERATION);
+    }
+}
+
+// Marked composable like the IDL-generated peer bases, which ReferenceTracker relies on.
+template <typename D, typename... I>
+using TableViewComposableAutomationPeerT = winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationPeerT<D, winrt::composable, I...>;
+
+struct __declspec(uuid("6B1E52C4-3D7A-4F0B-9E21-8C5A0D47F3B6")) __declspec(novtable)
+    ITableViewBindingAutomationPeerAccess : ::IUnknown
+{
+    virtual HRESULT __stdcall GetBoundContainer(_Outptr_result_maybenull_ ::IInspectable** container) noexcept = 0;
+};
+
+inline winrt::UIElement TryGetBoundContainer(winrt::AutomationPeer const& peer)
+{
+    winrt::com_ptr<::IInspectable> container;
+    if (auto const access = peer ? peer.try_as<ITableViewBindingAutomationPeerAccess>() : nullptr)
+    {
+        access->GetBoundContainer(container.put());
+    }
+    return container ? container.as<winrt::UIElement>() : nullptr;
+}
+
+template <typename D, typename... I>
+struct TableViewBindingAutomationPeerT :
+    ReferenceTracker<D, TableViewComposableAutomationPeerT, I..., ITableViewBindingAutomationPeerAccess>
+{
+    using AutomationPeerAnnotation = winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationPeerAnnotation;
+    using AutomationOrientation = winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationOrientation;
+    using AutomationLiveSetting = winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationLiveSetting;
+    using AutomationLandmarkType = winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationLandmarkType;
+    using AutomationHeadingLevel = winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationHeadingLevel;
+
+    winrt::hstring GetAutomationIdCore() { return Forward([](auto const& p) { return p.GetAutomationId(); }, winrt::hstring{}); }
+    winrt::hstring GetHelpTextCore() { return Forward([](auto const& p) { return p.GetHelpText(); }, winrt::hstring{}); }
+    bool IsContentElementCore() { return Forward([](auto const& p) { return p.IsContentElement(); }, true); }
+    bool IsControlElementCore() { return Forward([](auto const& p) { return p.IsControlElement(); }, true); }
+    bool IsOffscreenCore() { return Forward([](auto const& p) { return p.IsOffscreen(); }, true); }
+    winrt::Rect GetBoundingRectangleCore() { return Forward([](auto const& p) { return p.GetBoundingRectangle(); }, winrt::Rect{}); }
+    winrt::Point GetClickablePointCore() { return Forward([](auto const& p) { return p.GetClickablePoint(); }, winrt::Point{}); }
+    bool HasKeyboardFocusCore() { return Forward([](auto const& p) { return p.HasKeyboardFocus(); }, false); }
+    bool IsKeyboardFocusableCore() { return Forward([](auto const& p) { return p.IsKeyboardFocusable(); }, false); }
+    int32_t GetPositionInSetCore() { return Forward([](auto const& p) { return p.GetPositionInSet(); }, -1); }
+    int32_t GetSizeOfSetCore() { return Forward([](auto const& p) { return p.GetSizeOfSet(); }, -1); }
+    int32_t GetLevelCore() { return Forward([](auto const& p) { return p.GetLevel(); }, -1); }
+    winrt::hstring GetAcceleratorKeyCore() { return Forward([](auto const& p) { return p.GetAcceleratorKey(); }, winrt::hstring{}); }
+    winrt::hstring GetAccessKeyCore() { return Forward([](auto const& p) { return p.GetAccessKey(); }, winrt::hstring{}); }
+    winrt::hstring GetItemStatusCore() { return Forward([](auto const& p) { return p.GetItemStatus(); }, winrt::hstring{}); }
+    winrt::hstring GetItemTypeCore() { return Forward([](auto const& p) { return p.GetItemType(); }, winrt::hstring{}); }
+    winrt::hstring GetFullDescriptionCore() { return Forward([](auto const& p) { return p.GetFullDescription(); }, winrt::hstring{}); }
+    winrt::hstring GetLocalizedLandmarkTypeCore() { return Forward([](auto const& p) { return p.GetLocalizedLandmarkType(); }, winrt::hstring{}); }
+    winrt::AutomationPeer GetLabeledByCore() { return Forward([](auto const& p) { return p.GetLabeledBy(); }, winrt::AutomationPeer{ nullptr }); }
+    winrt::IVectorView<winrt::AutomationPeer> GetControlledPeersCore() { return Forward([](auto const& p) { return p.GetControlledPeers(); }, winrt::IVectorView<winrt::AutomationPeer>{ nullptr }); }
+    winrt::IIterable<winrt::AutomationPeer> GetDescribedByCore() { return ForwardPeerCollection(&winrt::AutomationProperties::GetDescribedBy); }
+    winrt::IIterable<winrt::AutomationPeer> GetFlowsToCore() { return ForwardPeerCollection(&winrt::AutomationProperties::GetFlowsTo); }
+    winrt::IIterable<winrt::AutomationPeer> GetFlowsFromCore() { return ForwardPeerCollection(&winrt::AutomationProperties::GetFlowsFrom); }
+    winrt::IVector<AutomationPeerAnnotation> GetAnnotationsCore() { return Forward([](auto const& p) { return p.GetAnnotations(); }, winrt::IVector<AutomationPeerAnnotation>{ nullptr }); }
+    AutomationOrientation GetOrientationCore() { return Forward([](auto const& p) { return p.GetOrientation(); }, AutomationOrientation::None); }
+    AutomationLiveSetting GetLiveSettingCore() { return Forward([](auto const& p) { return p.GetLiveSetting(); }, AutomationLiveSetting::Off); }
+    AutomationLandmarkType GetLandmarkTypeCore() { return Forward([](auto const& p) { return p.GetLandmarkType(); }, AutomationLandmarkType::None); }
+    AutomationHeadingLevel GetHeadingLevelCore() { return Forward([](auto const& p) { return p.GetHeadingLevel(); }, AutomationHeadingLevel::None); }
+    bool IsPasswordCore() { return Forward([](auto const& p) { return p.IsPassword(); }, false); }
+    bool IsRequiredForFormCore() { return Forward([](auto const& p) { return p.IsRequiredForForm(); }, false); }
+    bool IsPeripheralCore() { return Forward([](auto const& p) { return p.IsPeripheral(); }, false); }
+    bool IsDataValidForFormCore() { return Forward([](auto const& p) { return p.IsDataValidForForm(); }, true); }
+    bool IsDialogCore() { return Forward([](auto const& p) { return p.IsDialog(); }, false); }
+
+    HRESULT __stdcall GetBoundContainer(::IInspectable** container) noexcept override
+    {
+        *container = nullptr;
+        try
+        {
+            if (auto const element = static_cast<D*>(this)->TryBoundContainer())
+            {
+                winrt::copy_to_abi(element, *reinterpret_cast<void**>(container));
+            }
+            return S_OK;
+        }
+        catch (...)
+        {
+            return winrt::to_hresult();
+        }
+    }
+
+protected:
+    // Current while the container's peer still has this as EventsSource (compared by COM identity).
+    bool IsEventsSourceOf(winrt::AutomationPeer const& containerPeer)
+    {
+        auto const source = containerPeer ? containerPeer.EventsSource() : nullptr;
+        return source && source == this->get_strong().template as<winrt::AutomationPeer>();
+    }
+
+private:
+    template <typename Fn, typename T>
+    T Forward(Fn&& forward, T fallback)
+    {
+        return static_cast<D*>(this)->ForwardToContainerPeer(std::forward<Fn>(forward), std::move(fallback));
+    }
+
+    // No peer getter exists for these, so read the container's AutomationProperties directly.
+    using ElementsGetter = winrt::IVector<winrt::DependencyObject>(*)(winrt::DependencyObject const&);
+    winrt::IIterable<winrt::AutomationPeer> ForwardPeerCollection(ElementsGetter getElements)
+    {
+        return Forward([getElements](auto const& p) -> winrt::IIterable<winrt::AutomationPeer>
+        {
+            auto const owner = p.template try_as<winrt::FrameworkElementAutomationPeer>();
+            auto const elements = owner ? getElements(owner.Owner()) : nullptr;
+            if (!elements || elements.Size() == 0)
+            {
+                return nullptr;
+            }
+            auto peers = winrt::single_threaded_vector<winrt::AutomationPeer>();
+            for (auto const& element : elements)
+            {
+                if (auto const uiElement = element.try_as<winrt::UIElement>())
+                {
+                    if (auto const peer = winrt::FrameworkElementAutomationPeer::CreatePeerForElement(uiElement))
+                    {
+                        peers.Append(peer);
+                    }
+                }
+            }
+            return peers;
+        }, winrt::IIterable<winrt::AutomationPeer>{ nullptr });
+    }
+};
+
+// Best effort and never throws; the text is built only when a client listens.
+inline void RaiseTableViewNotification(
+    const winrt::UIElement& element,
+    winrt::AutomationNotificationKind kind,
+    const std::function<winrt::hstring()>& text,
+    const wchar_t* activityId) noexcept
+{
+    try
+    {
+        if (!element || !winrt::AutomationPeer::ListenerExists(winrt::AutomationEvents::Notification))
+        {
+            return;
+        }
+        auto const peer = winrt::FrameworkElementAutomationPeer::FromElement(element);
+        auto const message = peer ? text() : winrt::hstring{};
+        if (!message.empty())
+        {
+            peer.RaiseNotificationEvent(kind, winrt::AutomationNotificationProcessing::MostRecent, message, activityId);
+        }
+    }
+    catch (...)
+    {
+    }
+}
 
 // Resource lookups feeding UIA are supplementary: degrade instead of letting a missing PRI (a host
 // app that does not merge the control's resources) escape into a UIA call.
@@ -243,21 +426,41 @@ inline int32_t CountVisibleColumns(winrt::IVector<winrt::TableViewColumn> const&
     return count;
 }
 
-// Returns the text a cell displays: the column-generated TextBlock's text, else the content's own
-// computed UIA name. Shared so a cell's name and the row name composed from its cells agree.
-//
-// allowPeerCreation gates the fallback: CreatePeerForElement does not just read a name, it creates
-// and permanently attaches a peer. Worth it for a cell naming itself; not for the row name, which
-// walks every cell on every name query, so it passes false and skips template content.
-inline winrt::hstring GetCellContentName(
-    winrt::FrameworkElement const& content, bool allowPeerCreation, uint32_t depth, uint32_t& remaining)
+// Position among visible columns in logical order, or -1 when `target` is missing or not visible.
+inline int32_t VisibleColumnIndexOf(winrt::IVector<winrt::TableViewColumn> const& columns, winrt::TableViewColumn const& target)
 {
-    if (!content || content.Visibility() != winrt::Visibility::Visible || depth == 0 || remaining == 0)
+    if (!columns || !IsVisibleColumn(target))
     {
-        return {};
+        return -1;
     }
-    --remaining;
+    int32_t visible = 0;
+    for (auto const& column : columns)
+    {
+        if (column == target)
+        {
+            return visible;
+        }
+        if (IsVisibleColumn(column))
+        {
+            ++visible;
+        }
+    }
+    return -1;
+}
 
+constexpr int32_t c_maxCellContentChildrenPerLevel = 32;
+
+inline bool ShouldWalkCellContentSubtree(winrt::FrameworkElement const& content)
+{
+    return content &&
+        (content.try_as<winrt::ContentPresenter>() ||
+            content.try_as<winrt::Panel>() ||
+            content.try_as<winrt::Border>());
+}
+
+inline winrt::hstring GetExplicitCellContentName(
+    winrt::FrameworkElement const& content, bool allowPeerCreation)
+{
     if (auto const name = winrt::AutomationProperties::GetName(content); !name.empty())
     {
         return name;
@@ -274,6 +477,28 @@ inline winrt::hstring GetCellContentName(
                 return name;
             }
         }
+    }
+    return {};
+}
+
+// Returns the text a cell displays: the column-generated TextBlock's text, else the content's own
+// computed UIA name. Shared so a cell's name and the row name composed from its cells agree.
+//
+// allowPeerCreation gates the fallback: CreatePeerForElement does not just read a name, it creates
+// and permanently attaches a peer. Worth it for a cell naming itself; not for the row name, which
+// walks every cell on every name query, so it passes false and only reads already-realized content.
+inline winrt::hstring GetCellContentName(
+    winrt::FrameworkElement const& content, bool allowPeerCreation, uint32_t depth, uint32_t& remaining)
+{
+    if (!content || content.Visibility() != winrt::Visibility::Visible || depth == 0 || remaining == 0)
+    {
+        return {};
+    }
+    --remaining;
+
+    if (auto const name = GetExplicitCellContentName(content, allowPeerCreation); !name.empty())
+    {
+        return name;
     }
     if (auto const textBlock = content.try_as<winrt::TextBlock>())
     {
@@ -298,20 +523,52 @@ inline winrt::hstring GetCellContentName(
 
     // A named control describes its own content; do not repeat its inner interactive labels.
     // Only traverse layout wrappers, and bound the work of each cell-name query.
-    if (presenter || content.try_as<winrt::Panel>() || content.try_as<winrt::Border>())
+    // Per-level cap retained: removing it destabilised the column-header peers.
+    if (ShouldWalkCellContentSubtree(content))
     {
         const auto count = winrt::VisualTreeHelper::GetChildrenCount(content);
-        for (int32_t i = 0; i < count && remaining > 0; ++i)
+        for (int32_t i = 0; i < count && i < c_maxCellContentChildrenPerLevel && remaining > 0; ++i)
         {
             if (auto const child = winrt::VisualTreeHelper::GetChild(content, i).try_as<winrt::FrameworkElement>())
             {
-                if (auto const name = GetCellContentName(child, allowPeerCreation, depth - 1, remaining); !name.empty())
+                if (auto const name = GetCellContentName(child, allowPeerCreation, depth - 1, remaining);
+                    !name.empty())
                 {
                     return name;
                 }
             }
         }
     }
+    return {};
+}
+
+// The name UIA uses for a column: its string header, else an element header's own name (hidden
+// headers collapse their header cells), else the name its realized header item exposes, which is
+// the only source for an object or templated header.
+inline winrt::hstring ResolveColumnAccessibleName(winrt::TableView const& table, winrt::TableViewColumn const& column)
+{
+    if (auto const headerString = TableViewDetails::TryGetColumnHeaderText(column))
+    {
+        return *headerString;
+    }
+
+    if (auto const headerElement = column ? column.Header().try_as<winrt::FrameworkElement>() : nullptr)
+    {
+        uint32_t remaining = 32;
+        if (auto const name = GetCellContentName(headerElement, false /* allowPeerCreation */, 8, remaining); !name.empty())
+        {
+            return name;
+        }
+    }
+
+    if (table)
+    {
+        if (auto const headerPeer = GetRealizedColumnHeaderPeer(table, column))
+        {
+            return headerPeer.GetName();
+        }
+    }
+
     return {};
 }
 
@@ -367,9 +624,8 @@ inline bool ContainsFocusableElement(
         return true;
     }
 
-    constexpr int32_t maxChildrenPerLevel = 32;
     auto const childCount = winrt::VisualTreeHelper::GetChildrenCount(element);
-    for (int32_t i = 0; i < childCount && i < maxChildrenPerLevel && *budget > 0; ++i)
+    for (int32_t i = 0; i < childCount && i < c_maxCellContentChildrenPerLevel && *budget > 0; ++i)
     {
         if (auto const child = winrt::VisualTreeHelper::GetChild(element, i).try_as<winrt::UIElement>())
         {
@@ -386,6 +642,112 @@ inline bool ContainsFocusableElement(
 inline bool HasInteractiveCellContent(winrt::FrameworkElement const& cell)
 {
     return ContainsFocusableElement(GetCellAutomationContent(cell));
+}
+
+// A text control's built-in copy menu is its default value, not an app menu; reading the local value
+// first also avoids creating that default flyout. A Style-set flyout on a text control is not counted.
+inline bool HasAppContextFlyout(winrt::UIElement const& element)
+{
+    if (element.try_as<winrt::TextBlock>() || element.try_as<winrt::RichTextBlock>() ||
+        element.try_as<winrt::RichTextBlockOverflow>() || element.try_as<winrt::TextBox>() ||
+        element.try_as<winrt::RichEditBox>() || element.try_as<winrt::PasswordBox>())
+    {
+        // A local binding that resolves to null, or fails, leaves the built-in menu in effect.
+        auto const local = element.ReadLocalValue(winrt::UIElement::ContextFlyoutProperty());
+        if (!local || local == winrt::DependencyProperty::UnsetValue())
+        {
+            return false;
+        }
+        auto const flyout = element.ContextFlyout();
+        return flyout && !(local.try_as<winrt::Microsoft::UI::Xaml::Data::BindingExpression>() && flyout.try_as<winrt::Microsoft::UI::Xaml::Controls::TextCommandBarFlyout>());
+    }
+    return element.ContextFlyout() != nullptr;
+}
+
+// An inline Hyperlink (directly or in nested Spans such as Bold/Italic) in a TextBlock or a RichTextBlock paragraph.
+inline winrt::Microsoft::UI::Xaml::Documents::Hyperlink FindHyperlink(winrt::UIElement const& element)
+{
+    using namespace winrt::Microsoft::UI::Xaml::Documents;
+    std::function<Hyperlink(InlineCollection const&, int32_t)> findLink = [&findLink](InlineCollection const& inlines, int32_t depth) -> Hyperlink
+    {
+        for (auto const& item : inlines)
+        {
+            if (auto const link = item.try_as<Hyperlink>())
+            {
+                return link;
+            }
+            if (auto const span = item.try_as<Span>(); span && depth > 0)
+            {
+                if (auto const link = findLink(span.Inlines(), depth - 1))
+                {
+                    return link;
+                }
+            }
+        }
+        return nullptr;
+    };
+    constexpr int32_t maxSpanDepth = 4;
+    if (auto const textBlock = element.try_as<winrt::TextBlock>())
+    {
+        return findLink(textBlock.Inlines(), maxSpanDepth);
+    }
+    if (auto const richText = element.try_as<winrt::RichTextBlock>())
+    {
+        for (auto const& block : richText.Blocks())
+        {
+            if (auto const paragraph = block.try_as<Paragraph>())
+            {
+                if (auto const link = findLink(paragraph.Inlines(), maxSpanDepth))
+                {
+                    return link;
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+
+inline bool HasHyperlink(winrt::UIElement const& element)
+{
+    return FindHyperlink(element) != nullptr;
+}
+// Focusable controls, inline hyperlinks, app context menus or a nested TableView below element. A
+// subtree too deep to scan is assumed interactive rather than made unreachable. IsTabStop is not
+// consulted for TableView-suppressed tab stops; callers pass isSuppressed for those.
+inline bool HasActionableContent(
+    winrt::DependencyObject const& element, int32_t depth, int32_t& budget,
+    std::function<bool(winrt::UIElement const&)> const& isSuppressed = nullptr)
+{
+    const int32_t count = winrt::VisualTreeHelper::GetChildrenCount(element);
+    if (count > 0 && (depth <= 0 || budget <= 0))
+    {
+        return true;
+    }
+
+    for (int32_t i = 0; i < count && i < c_maxCellContentChildrenPerLevel; ++i)
+    {
+        auto const child = winrt::VisualTreeHelper::GetChild(element, i).try_as<winrt::UIElement>();
+        if (!child || child.Visibility() != winrt::Visibility::Visible)
+        {
+            continue;
+        }
+        // Nothing under a disabled Control can take focus.
+        if (auto const control = child.try_as<winrt::Control>(); control && !control.IsEnabled())
+        {
+            continue;
+        }
+        --budget;
+        // A non-Control UIElement (Grid, Border) with IsTabStop is focusable too, as Enter's FindFirstFocusableElement sees it.
+        if (IsFocusableCellContent(child) || (!child.try_as<winrt::Control>() && child.IsTabStop()) ||
+            HasAppContextFlyout(child) || child.try_as<winrt::TableView>() ||
+            (isSuppressed && isSuppressed(child)) || HasHyperlink(child) ||
+            HasActionableContent(child, depth - 1, budget, isSuppressed))
+        {
+            return true;
+        }
+    }
+    // Children past the per-level cap were not scanned; like an over-budget subtree, assume interactive.
+    return count > c_maxCellContentChildrenPerLevel;
 }
 
 inline void SetAccessibilityViewIfNeeded(
@@ -429,9 +791,8 @@ inline void SetCellContentAccessibilityViewRaw(winrt::FrameworkElement const& ro
 
     SetAccessibilityViewIfNeeded(root, winrt::AccessibilityView::Raw);
 
-    constexpr int32_t maxChildrenPerLevel = 32;
     auto const childCount = winrt::VisualTreeHelper::GetChildrenCount(root);
-    for (int32_t i = 0; i < childCount && i < maxChildrenPerLevel; ++i)
+    for (int32_t i = 0; i < childCount && i < c_maxCellContentChildrenPerLevel; ++i)
     {
         if (auto const child = winrt::VisualTreeHelper::GetChild(root, i).try_as<winrt::FrameworkElement>())
         {
@@ -453,9 +814,8 @@ inline void SetInteractiveCellContentAccessibilityViewContent(winrt::FrameworkEl
         return;
     }
 
-    constexpr int32_t maxChildrenPerLevel = 32;
     auto const childCount = winrt::VisualTreeHelper::GetChildrenCount(root);
-    for (int32_t i = 0; i < childCount && i < maxChildrenPerLevel; ++i)
+    for (int32_t i = 0; i < childCount && i < c_maxCellContentChildrenPerLevel; ++i)
     {
         if (auto const child = winrt::VisualTreeHelper::GetChild(root, i).try_as<winrt::FrameworkElement>())
         {
@@ -469,27 +829,4 @@ inline winrt::hstring GetCellDisplayText(winrt::FrameworkElement const& cell, bo
     auto const content = GetCellContentElement(cell);
     uint32_t remaining = 32;
     return GetCellContentName(content, allowPeerCreation, 8, remaining);
-}
-
-// Returns the column Header's string form (an IStringable, or a String-typed IPropertyValue), or
-// nullopt when the header is not a string (or the column is null). Returning nullopt rather than an
-// empty string lets callers distinguish "no string header" from "an explicitly empty string header".
-inline std::optional<winrt::hstring> TryGetColumnHeaderString(winrt::TableViewColumn const& column)
-{
-    if (column)
-    {
-        auto const header = column.Header();
-        if (auto const stringable = header.try_as<winrt::IStringable>())
-        {
-            return stringable.ToString();
-        }
-        if (auto const propValue = header.try_as<winrt::IPropertyValue>())
-        {
-            if (propValue.Type() == winrt::PropertyType::String)
-            {
-                return propValue.GetString();
-            }
-        }
-    }
-    return std::nullopt;
 }

@@ -4,23 +4,17 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Tabular;
-using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
+using TableViewSampleApp.Controls;
 using TableViewSampleApp.Data;
 using TableViewSampleApp.Helpers;
 using TableViewSampleApp.Models;
-using Windows.System;
-using TableView = Microsoft.UI.Xaml.Controls.Tabular.TableView;
-using TableViewColumn = Microsoft.UI.Xaml.Controls.Tabular.TableViewColumn;
-using TableViewSortDirection = Microsoft.UI.Xaml.Controls.Tabular.SortDirection;
 
 namespace TableViewSampleApp.Pages;
 
@@ -30,17 +24,8 @@ namespace TableViewSampleApp.Pages;
 /// starts Grouped by Department. Edits and actions that change a group key re-apply GroupBy,
 /// because the key selector is a delegate the control cannot observe.
 /// </summary>
-public sealed partial class GroupsPage : Page
+public sealed partial class GroupsPage : SamplePageBase
 {
-    private const string AllExpanded = "All expanded";
-    private const string AllCollapsed = "All collapsed";
-
-    private TableViewSource? _source;          // created ONCE; reshaped in place, never rebuilt
-    private string _appliedMode = "flat";      // written only after GroupBy/ClearGroupBy returns
-    private string _appliedKey = "Department";
-    private bool _isBulkUpdate;
-    private string _expansion = AllExpanded;
-
     // New hires for "Add a person": realistic PersonData rows that are not in the table yet.
     private readonly Queue<Person> _newHires;
 
@@ -48,71 +33,58 @@ public sealed partial class GroupsPage : Page
     private readonly List<Person> _removed = new();
 
     private readonly TappedEventHandler _tappedHandler;
-    private readonly KeyEventHandler _keyUpHandler;
+    private readonly DoubleTappedEventHandler _doubleTappedHandler;
+    private readonly KeyEventHandler _keyDownHandler;
+    private readonly EventHandler<object> _layoutUpdatedHandler;
+
+    private bool _wasAllCollapsed;
 
     public GroupsPage()
     {
         var pool = PersonData.Take(80);
         People = new ObservableCollection<Person>(pool.Take(60));
         _newHires = new Queue<Person>(pool.Skip(60));
-        _source = TableViewSource.From(People);
         _tappedHandler = OnTableTapped;
-        _keyUpHandler = OnTableKeyUp;
+        _doubleTappedHandler = OnTableDoubleTapped;
+        _keyDownHandler = OnTableKeyDown;
+        _layoutUpdatedHandler = OnTableLayoutUpdated;
 
+        // <snippet>
+        Source = TableViewSource.From(People);     // created once; reshaped in place, never rebuilt
         InitializeComponent();
-        Loaded += OnPageLoaded;
-        Unloaded += OnPageUnloaded;
-
-        // Grouping is this page's subject, so it starts Grouped (ShapingModeSelector
-        // SelectedIndex="1"). The SelectionChanged that fired during InitializeComponent was
-        // ignored by the init guard; apply the grouping now that every element exists.
         ApplyGroupHeaderTemplate();
-        ApplyShaping(announce: false);
-    }
+        // </snippet>
 
-    public ObservableCollection<Person> People { get; }
-
-    public TableViewSource? Source => _source;
-
-    private void OnPageLoaded(object sender, RoutedEventArgs e)
-    {
-        People.CollectionChanged += OnPeopleCollectionChanged;
-        foreach (var person in People)
-        {
-            person.PropertyChanged += OnPersonChanged;
-        }
+        InitializeSample(Status, Shaping.Attach(PeopleTable, Source));
+        TrackItems(People, OnPersonChanged);
 
         // There is no table-level event for one group being toggled from its header, so listen
-        // for the input that toggles it (handledEventsToo: the header marks the input handled).
-        PeopleTable.AddHandler(UIElement.TappedEvent, _tappedHandler, true);
-        PeopleTable.AddHandler(UIElement.KeyUpEvent, _keyUpHandler, true);
-        RefreshReadouts();
+        // for the input that toggles it (handledEventsToo: the header marks the input handled), and
+        // re-read the realized headers after layout for toggles that raise no input (UI Automation).
+        TrackLifetime(
+            () =>
+            {
+                PeopleTable.AddHandler(UIElement.TappedEvent, _tappedHandler, true);
+                PeopleTable.AddHandler(UIElement.DoubleTappedEvent, _doubleTappedHandler, true);
+                PeopleTable.AddHandler(UIElement.KeyDownEvent, _keyDownHandler, true);
+                PeopleTable.LayoutUpdated += _layoutUpdatedHandler;
+            },
+            () =>
+            {
+                PeopleTable.RemoveHandler(UIElement.TappedEvent, _tappedHandler);
+                PeopleTable.RemoveHandler(UIElement.DoubleTappedEvent, _doubleTappedHandler);
+                PeopleTable.RemoveHandler(UIElement.KeyDownEvent, _keyDownHandler);
+                PeopleTable.LayoutUpdated -= _layoutUpdatedHandler;
+            });
     }
 
-    private void OnPageUnloaded(object sender, RoutedEventArgs e)
-    {
-        People.CollectionChanged -= OnPeopleCollectionChanged;
-        foreach (var person in People)
-        {
-            person.PropertyChanged -= OnPersonChanged;
-        }
+    // <snippet>
+    public ObservableCollection<Person> People { get; }
+    // </snippet>
 
-        PeopleTable.RemoveHandler(UIElement.TappedEvent, _tappedHandler);
-        PeopleTable.RemoveHandler(UIElement.KeyUpEvent, _keyUpHandler);
-    }
-
-    private void OnPeopleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        foreach (Person person in e.OldItems ?? Array.Empty<Person>())
-        {
-            person.PropertyChanged -= OnPersonChanged;
-        }
-
-        foreach (Person person in e.NewItems ?? Array.Empty<Person>())
-        {
-            person.PropertyChanged += OnPersonChanged;
-        }
-    }
+    // <snippet>
+    public TableViewSource Source { get; }
+    // </snippet>
 
     // ---- Group header template ----------------------------------------------------------
 
@@ -130,60 +102,25 @@ public sealed partial class GroupsPage : Page
         }
     }
 
+    // <snippet>
     private void ApplyGroupHeaderTemplate()
     {
-        PeopleTable.GroupHeaderTemplate = SampleShaping.SelectedTag(HeaderTemplateSelector, "custom") == "custom"
+        PeopleTable.GroupHeaderTemplate = (string)((ComboBoxItem)HeaderTemplateSelector.SelectedItem).Tag == "custom"
             ? (DataTemplate)Resources["CustomGroupHeaderTemplate"]
             : null;
     }
-
-    // ---- One group toggled from its header ----------------------------------------------
-
-    private void OnTableTapped(object sender, TappedRoutedEventArgs e) => NoteHeaderToggle(e.OriginalSource as DependencyObject);
-
-    private void OnTableKeyUp(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key is VirtualKey.Enter or VirtualKey.Space)
-        {
-            NoteHeaderToggle(e.OriginalSource as DependencyObject);
-        }
-    }
-
-    private void NoteHeaderToggle(DependencyObject? source)
-    {
-        while (source is not null && source is not TableViewGroupHeader)
-        {
-            source = VisualTreeHelper.GetParent(source);
-        }
-
-        if (source is not TableViewGroupHeader header)
-        {
-            return;
-        }
-
-        // Read the state once the header has applied the toggle.
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (!IsLoaded || _appliedMode != "grouped")
-            {
-                return;
-            }
-
-            _expansion = "Mixed";
-            var group = header.Content as TableViewGroupInfo;
-            SetLastAction(string.Format(
-                CultureInfo.CurrentCulture,
-                "{0} the {1} group from its header",
-                header.IsExpanded ? "Expanded" : "Collapsed",
-                group?.KeyText ?? SampleShaping.NoneKey));
-        });
-    }
+    // </snippet>
 
     // ---- In-cell edits --------------------------------------------------------------------
 
     private void OnPersonChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (sender is not Person person || _isBulkUpdate)
+        if (IsBulkUpdating)
+        {
+            return;
+        }
+
+        if (sender is not Person person)
         {
             return;
         }
@@ -207,10 +144,49 @@ public sealed partial class GroupsPage : Page
         }
     }
 
+    protected override void OnShapingApplying(ShapingApplyingEventArgs e)
+    {
+        _wasAllCollapsed = ExpansionSummary() == AllCollapsed;
+    }
+
+    // Re-applying GroupBy rebuilds the groups, so restore the bulk expansion state the readout
+    // reports; a mixed state resets to expanded.
+    protected override void OnShapingApplied(ShapingAppliedEventArgs e)
+    {
+        if (!e.IsGrouped)
+        {
+            return;
+        }
+
+        var collapse = _wasAllCollapsed;
+        _collapsedGroups.Clear();
+        if (collapse)
+        {
+            _collapsedGroups.UnionWith(CurrentGroupIdentities());
+        }
+
+        EnqueueIfLoaded(() =>
+        {
+            if (!IsGrouped)
+            {
+                return;
+            }
+
+            if (collapse)
+            {
+                PeopleTable.CollapseAllGroups();
+            }
+            else
+            {
+                PeopleTable.ExpandAllGroups();
+            }
+        });
+    }
+
     // ---- Actions ----------------------------------------------------------------------------
 
     // The key the actions act on: the applied one when grouped, the selected one when flat.
-    private string ActionKey => _appliedMode == "grouped" ? _appliedKey : SampleShaping.SelectedTag(GroupKeySelector, "Department");
+    private string ActionKey => IsGrouped ? AppliedGroupKey : Shaping.SelectedKey;
 
     private void OnMoveSelectedClick(object sender, RoutedEventArgs e)
     {
@@ -222,8 +198,7 @@ public sealed partial class GroupsPage : Page
 
         var key = ActionKey;
         var from = SampleShaping.KeyOf(person, key);
-        _isBulkUpdate = true;
-        try
+        using (BeginBulkUpdate())
         {
             switch (key)
             {
@@ -241,10 +216,6 @@ public sealed partial class GroupsPage : Page
                     break;
             }
         }
-        finally
-        {
-            _isBulkUpdate = false;
-        }
 
         ReapplyIfGroupedOn(key);
         SetLastAction(string.Format(CultureInfo.CurrentCulture, "Moved {0} from {1} to {2}", person.FullName, from, SampleShaping.KeyOf(person, key)));
@@ -253,8 +224,7 @@ public sealed partial class GroupsPage : Page
     private void OnMoveEveryFourthClick(object sender, RoutedEventArgs e)
     {
         var moved = 0;
-        _isBulkUpdate = true;
-        try
+        using (BeginBulkUpdate())
         {
             for (var i = 0; i < People.Count; i += 4)
             {
@@ -262,15 +232,12 @@ public sealed partial class GroupsPage : Page
                 moved++;
             }
         }
-        finally
-        {
-            _isBulkUpdate = false;
-        }
 
         ReapplyIfGroupedOn(nameof(Person.Department));
         SetLastAction(string.Format(CultureInfo.CurrentCulture, "Moved {0:N0} rows (every 4th) to the next department", moved));
     }
 
+    // Adding and removing rows needs no GroupBy call: the projection follows collection changes.
     private void OnAddPersonClick(object sender, RoutedEventArgs e)
     {
         if (!_newHires.TryDequeue(out var person))
@@ -281,7 +248,7 @@ public sealed partial class GroupsPage : Page
 
         // Give the new hire the first group's key, so the row joins a live group.
         var key = ActionKey;
-        var firstKey = InViewOrder().Select(p => SampleShaping.KeyOf(p, key) as string).FirstOrDefault();
+        var firstKey = InViewOrder().Select(GroupInView(key)).FirstOrDefault() as string;
         if (firstKey is not null)
         {
             switch (key)
@@ -301,8 +268,9 @@ public sealed partial class GroupsPage : Page
             }
         }
 
+        PersonData.ReportToDepartmentHead(person, People);
         People.Add(person);
-        SetLastAction(string.Format(CultureInfo.CurrentCulture, "Added {0} to {1}", person.FullName, SampleShaping.KeyOf(person, key)));
+        SetLastAction(string.Format(CultureInfo.CurrentCulture, "Added {0} to {1}", person.FullName, GroupInView(key)(person)));
     }
 
     private void OnRemoveSelectedClick(object sender, RoutedEventArgs e)
@@ -314,8 +282,9 @@ public sealed partial class GroupsPage : Page
         }
 
         var key = ActionKey;
-        var group = SampleShaping.KeyOf(person, key);
-        var wasLast = People.Count(p => Equals(SampleShaping.KeyOf(p, key), group)) == 1;
+        var groupOf = GroupInView(key);
+        var group = groupOf(person);
+        var wasLast = People.Count(p => Equals(groupOf(p), group)) == 1;
         People.Remove(person);
         _removed.Add(person);
         SetLastAction(string.Format(
@@ -329,7 +298,7 @@ public sealed partial class GroupsPage : Page
     {
         var key = ActionKey;
         var smallest = InViewOrder()
-            .GroupBy(p => SampleShaping.KeyOf(p, key))
+            .GroupBy(GroupInView(key))
             .OrderBy(g => g.Count())
             .FirstOrDefault();
         if (smallest is null)
@@ -371,206 +340,33 @@ public sealed partial class GroupsPage : Page
         _removed.Clear();
         SetLastAction(string.Format(CultureInfo.CurrentCulture, "Restored {0:N0} rows; the grouping applies to them again", restored));
     }
-
-    // ---- Readouts ---------------------------------------------------------------------------
-
-    private void RefreshReadouts()
+    private void OnFirstColumnChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (PeopleTable is null || GroupsText is null || ExpansionText is null || RowsText is null || EmptyToggleButton is null)
+        if (!IsLoaded)
         {
             return;
         }
 
-        RowsText.Text = SampleShaping.RowCountText(People.Count);
-        EmptyToggleButton.Content = People.Count > 0 ? "Remove all rows" : "Restore all rows";
-
-        if (_appliedMode != "grouped")
-        {
-            GroupsText.Text = "(grouping off)";
-            ExpansionText.Text = "(grouping off)";
-            return;
-        }
-
-        var key = _appliedKey;
-        var groups = InViewOrder()
-            .GroupBy(p => SampleShaping.KeyOf(p, key))
-            .Select(g => string.Format(CultureInfo.CurrentCulture, "{0} {1:N0}", g.Key, g.Count()))
-            .ToList();
-        GroupsText.Text = groups.Count == 0
-            ? "0 (empty source)"
-            : string.Format(CultureInfo.CurrentCulture, "{0:N0}: {1}", groups.Count, string.Join(", ", groups));
-        ExpansionText.Text = _expansion;
+        var photo = SampleShaping.SelectedTag(FirstColumnSelector, "Photo") == "Photo";
+        SetFirstColumn(photo);
+        SetLastAction(photo ? "First column is now Photo" : "First column is now Name (text)");
     }
 
-    // The rows in the order the table shows them (shared rules: SampleShaping.InViewOrder).
-    private IEnumerable<Person> InViewOrder() =>
-        SampleShaping.InViewOrder(PeopleTable, People, SortKey, _appliedMode == "grouped" ? p => SampleShaping.KeyOf(p, _appliedKey) : null);
-
-    private static IComparable? SortKey(Person person, string path) => path switch
+    // <snippet>
+    // TableView.Columns is the live column collection: moving an entry moves the column. The first
+    // visible column hosts the group indent and the expander chevron.
+    private void SetFirstColumn(bool photoFirst)
     {
-        nameof(Person.FullName) => person.FullName,
-        nameof(Person.Department) => person.Department,
-        nameof(Person.IsActive) => person.IsActive,
-        nameof(Person.JoinDate) => person.JoinDate,
-        nameof(Person.Salary) => person.Salary,
-        _ => null,
-    };
-
-    // Called by ApplyShaping after every reshape. Re-applying GroupBy rebuilds the groups, so
-    // restore the bulk expansion state the readout reports; a mixed state resets to expanded.
-    private void OnShapingApplied()
-    {
-        if (_appliedMode != "grouped")
+        var columns = PeopleTable.Columns;
+        var from = columns.IndexOf(PhotoColumn);
+        if (from < 0 || (from == 0) == photoFirst)
         {
             return;
         }
 
-        var collapse = _expansion == AllCollapsed;
-        _expansion = collapse ? AllCollapsed : AllExpanded;
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (!IsLoaded || _appliedMode != "grouped")
-            {
-                return;
-            }
-
-            if (collapse)
-            {
-                PeopleTable.CollapseAllGroups();
-            }
-            else
-            {
-                PeopleTable.ExpandAllGroups();
-            }
-        });
+        // Move only Photo; the other columns keep their order.
+        columns.RemoveAt(from);
+        columns.Insert(photoFirst ? 0 : columns.IndexOf(NameColumn) + 1, PhotoColumn);
     }
-
-    #region Sample scaffolding (generic; see FIX-PLAN §6)
-
-    private void OnShapingModeChanged(object sender, SelectionChangedEventArgs e) => ApplyShaping(announce: true);
-
-    private void OnGroupKeyChanged(object sender, SelectionChangedEventArgs e) => ApplyShaping(announce: true);
-
-    private void ApplyShaping(bool announce)
-    {
-        // Fires during InitializeComponent (each selector's SelectedIndex), before the
-        // later-declared elements exist. Guard EVERY element this path touches.
-        if (_source is null || PeopleTable is null || ShapingModeSelector is null || GroupKeySelector is null
-            || ExpandAllButton is null || CollapseAllButton is null || ShapingModeText is null)
-        {
-            return;
-        }
-
-        var mode = SampleShaping.SelectedTag(ShapingModeSelector, "flat");
-        var key = SampleShaping.SelectedTag(GroupKeySelector, "Department");
-        var selected = PeopleTable.SelectedItem;
-
-        switch (mode)
-        {
-            case "grouped":
-                // The key selector receives the ROW; the identity selector receives the KEY.
-                _source.GroupBy(item => SampleShaping.KeyOf(item as Person, key), SampleShaping.GroupIdentity);
-                break;
-            // case "hierarchy":
-            // case "groupedHierarchy":
-            //     Hierarchical (tree) rows are not available in this release, so the two matching
-            //     ComboBoxItems ship disabled. TableViewSource and TableView have no hierarchy
-            //     member today. When hierarchy ships, apply it to this same source here, composed
-            //     with the GroupBy stage above rather than replacing it, and set _appliedMode only
-            //     after the call returns.
-            default:
-                _source.ClearGroupBy();
-                mode = "flat";
-                break;
-        }
-
-        _appliedMode = mode;
-        _appliedKey = key;
-
-        // Re-applying GroupBy can drop the selection when the selected row changed group.
-        SampleShaping.Reselect(PeopleTable, selected, People.Count + 64, RefreshReadouts);
-        UpdateShapingGating();
-        OnShapingApplied();
-        if (announce)
-        {
-            SetLastAction(mode == "grouped"
-                ? string.Format(CultureInfo.CurrentCulture, "Shaping -> Grouped by {0}", SampleShaping.Label(GroupKeySelector))
-                : "Shaping -> Flat");
-        }
-        else
-        {
-            RefreshReadouts();
-        }
-    }
-
-    // Call after ANY write to the grouped-on property: from an action or from an in-cell edit.
-    private void ReapplyIfGroupedOn(string? propertyName)
-    {
-        if (_appliedMode == "grouped" && propertyName == _appliedKey)
-        {
-            ApplyShaping(announce: false);
-        }
-    }
-
-    private void UpdateShapingGating()
-    {
-        var grouped = _appliedMode == "grouped";
-        GroupKeySelector.IsEnabled = grouped;
-        ExpandAllButton.IsEnabled = grouped;
-        CollapseAllButton.IsEnabled = grouped;
-        ShapingModeText.Text = SampleShaping.ShapingText(grouped, GroupKeySelector);
-    }
-
-    private void OnExpandAllClick(object sender, RoutedEventArgs e)
-    {
-        PeopleTable.ExpandAllGroups();
-        _expansion = AllExpanded;
-        SetLastAction("Expanded all groups");
-    }
-
-    private void OnCollapseAllClick(object sender, RoutedEventArgs e)
-    {
-        PeopleTable.CollapseAllGroups();
-        _expansion = AllCollapsed;
-        SetLastAction("Collapsed all groups");
-    }
-
-    // The only writer of LastActionText.
-    private void SetLastAction(string message)
-    {
-        if (LastActionText is not null)
-        {
-            LastActionText.Text = message;
-        }
-
-        RefreshReadouts();
-    }
-
-    #endregion
-}
-
-/// <summary>Expansion chip text for the custom group header.</summary>
-public sealed partial class GroupExpansionTextConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, string language)
-        => value is bool isExpanded && isExpanded ? "Expanded" : "Collapsed";
-
-    public object ConvertBack(object value, Type targetType, object parameter, string language)
-        => throw new NotImplementedException();
-}
-
-/// <summary>
-/// Formats TableViewGroupInfo.ItemCount for the custom group header. Bound to ItemCount (Int32)
-/// rather than the ItemCountText projection so the header always shows a count.
-/// </summary>
-public sealed partial class GroupCountTextConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, string language)
-    {
-        var count = value is int number ? number : 0;
-        return string.Format(CultureInfo.CurrentCulture, count == 1 ? "{0} item" : "{0} items", count);
-    }
-
-    public object ConvertBack(object value, Type targetType, object parameter, string language)
-        => throw new NotImplementedException();
+    // </snippet>
 }

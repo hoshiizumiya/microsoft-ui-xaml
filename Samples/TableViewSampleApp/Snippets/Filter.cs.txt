@@ -1,83 +1,53 @@
-// FilterPage.xaml.cs. ONE source for the page's lifetime: Filter / ClearFilter / GroupBy /
-// ClearGroupBy change it in place, so selection, scroll and group state survive each keystroke.
+Source = TableViewSource.From(People);     // created once; filtered and reshaped in place
+InitializeComponent();
+ApplyFilter();
+
 public ObservableCollection<Person> People { get; } = PersonData.Take(60);
 
-public TableViewSource? Source => _source;
+public TableViewSource Source { get; }
 
-public FilterPage()
+private string Query => SearchBox?.Text?.Trim() ?? string.Empty;
+
+private bool ActiveOnly => ActiveOnlyToggle?.IsOn == true;
+
+private void OnSearchChanged(object sender, TextChangedEventArgs e)
 {
-    _source = TableViewSource.From(People);
-    InitializeComponent();
-    BuildColumns();
-    Loaded += OnPageLoaded;
-    Unloaded += OnPageUnloaded;
     ApplyFilter();
 }
 
-// Columns built in code from the shared templates in Application.Current.Resources.
-private void BuildColumns()
+private void OnActiveToggled(object sender, RoutedEventArgs e)
 {
-    var resources = Application.Current.Resources;
-
-    FilterTable.Columns.Add(new TableViewTextColumn
-    {
-        Header = "Name",
-        Binding = new Binding { Path = new PropertyPath(nameof(Person.FullName)) },
-        Width = new GridLength(1, GridUnitType.Star),
-        MinWidth = (double)resources["ColMinWidthStar"],
-    });
-    // A template column sorts by SortMemberPath, the value behind the template.
-    FilterTable.Columns.Add(new TableViewTemplateColumn
-    {
-        Header = "Role",
-        CellTemplate = (DataTemplate)resources["RoleTextBoxTemplate"],
-        SortMemberPath = nameof(Person.Role),
-        Width = Token("ColWidthLongName"),
-    });
+    ApplyFilter();
 }
 
-// Width tokens live in App.xaml as doubles; a column width is a GridLength in pixels.
-private static GridLength Token(string key) => new((double)Application.Current.Resources[key]);
-
+// ItemsSource is never reassigned, so selection, scroll offset and group state survive.
 private void ApplyFilter()
 {
     var query = Query;
     var activeOnly = ActiveOnly;
     if (query.Length > 0 || activeOnly)
     {
-        _source.Filter(item => Matches((Person)item, query, activeOnly));
+        Source.Filter(item => Matches((Person)item, query, activeOnly));
     }
     else
     {
-        _source.ClearFilter();
+        Source.ClearFilter();
     }
 }
 
-// An in-cell edit changes the Person but does not re-run the predicate (or the group key
-// selector), so apply both again once the edit has settled.
-private void OnPersonChanged(object? sender, PropertyChangedEventArgs e)
+private static bool Matches(Person person, string query, bool activeOnly)
 {
-    if (sender is not Person person || _isBulkUpdate || _refreshQueued
-        || e.PropertyName is not (nameof(Person.Role) or nameof(Person.IsActive)))
+    if (activeOnly && !person.IsActive)
     {
-        return;
+        return false;
     }
 
-    var property = e.PropertyName;
-    _refreshQueued = true;
-    DispatcherQueue.TryEnqueue(() =>
-    {
-        _refreshQueued = false;
-        if (!IsLoaded)
-        {
-            return;
-        }
-
-        ReapplyIfGroupedOn(property);
-        ApplyFilter();
-    });
+    return query.Length == 0
+        || Contains(person.FullName, query)
+        || Contains(person.Department, query)
+        || Contains(person.Role, query)
+        || Contains(person.Email, query);
 }
 
-// Grouping applies to the same source, so only matching rows are grouped.
-// The key selector receives the ROW; the identity selector receives the KEY.
-_source.GroupBy(item => SampleShaping.KeyOf(item as Person, key), SampleShaping.GroupIdentity);
+private static bool Contains(string? value, string query) =>
+    value is not null && value.Contains(query, StringComparison.CurrentCultureIgnoreCase);

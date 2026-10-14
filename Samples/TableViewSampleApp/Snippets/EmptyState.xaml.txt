@@ -1,6 +1,4 @@
-<!-- TableView.EmptyTemplate is shown, centred over the row area, whenever there are no rows to
-     show. Keep its content to text and shapes: a FontIcon inside EmptyTemplate crashes at startup. -->
-
+<!-- Text and shapes only: a FontIcon inside an EmptyTemplate crashes at startup (known issue). -->
 <DataTemplate x:Key="EmptyStateTemplate" x:DataType="system:Object">
     <StackPanel
         HorizontalAlignment="Center"
@@ -34,34 +32,15 @@
     </StackPanel>
 </DataTemplate>
 
-<!-- The template columns come from Templates\PersonCellTemplates.xaml. -->
-
 <tv:TableView
     x:Name="PeopleTable"
-    AutomationProperties.AutomationId="EmptyStateTable"
     AutomationProperties.Name="People, with an empty state"
     ItemsSource="{x:Bind Source}"
     SelectionMode="Single"
-    EmptyTemplate="{StaticResource EmptyStateTemplate}"
-    VerticalAlignment="Stretch"
-    MinHeight="320">
-    <tv:TableViewTemplateColumn Header="Photo" Width="{StaticResource ColWidthAvatar}" CellTemplate="{StaticResource AvatarTemplate}" CanSort="False"/>
-    <tv:TableViewTextColumn Header="Name" Width="*" MinWidth="{StaticResource ColMinWidthStar}" Binding="{Binding FullName}"/>
-    <tv:TableViewTemplateColumn Header="Department" Width="{StaticResource ColWidthChip}" CellTemplate="{StaticResource DepartmentChipTemplate}" SortMemberPath="Department"/>
-    <tv:TableViewTemplateColumn Header="Active" Width="{StaticResource ColWidthBoolean}" CellTemplate="{StaticResource ActiveCheckBoxTemplate}" SortMemberPath="IsActive"/>
-    <tv:TableViewTemplateColumn Header="Join date" Width="{StaticResource ColWidthCalendarDate}" CellTemplate="{StaticResource JoinCalendarDateTemplate}" SortMemberPath="JoinDate"/>
+    EmptyTemplate="{StaticResource EmptyStateTemplate}">
+    <tv:TableViewTemplateColumn Header="Photo" Width="56" CellTemplate="{StaticResource AvatarTemplate}" CanSort="False"/>
+    <tv:TableViewColumn Header="Name" Width="*" MinWidth="140" DisplayMemberBinding="{Binding FullName}"/>
+    <tv:TableViewTemplateColumn Header="Department" Width="130" CellTemplate="{StaticResource DepartmentChipTemplate}" SortMemberPath="Department"/>
+    <tv:TableViewTemplateColumn Header="Active" Width="84" CellTemplate="{StaticResource ActiveCheckBoxTemplate}" SortMemberPath="IsActive"/>
+    <tv:TableViewTemplateColumn Header="Join date" Width="170" CellTemplate="{StaticResource JoinCalendarDateTemplate}" SortMemberPath="JoinDate"/>
 </tv:TableView>
-
-<!-- Two different ways of being empty: a null ItemsSource, and a live source that holds no rows. -->
-
-<ComboBox
-    x:Name="DataSourceSelector"
-    AutomationProperties.AutomationId="EmptyStateDataSourceSelector"
-    Header="Data source"
-    SelectedIndex="0"
-    SelectionChanged="OnDataSourceChanged"
-    HorizontalAlignment="Stretch">
-    <ComboBoxItem Content="Populated" Tag="Populated"/>
-    <ComboBoxItem Content="Null ItemsSource" Tag="Null"/>
-    <ComboBoxItem Content="Zero rows" Tag="ZeroRows"/>
-</ComboBox>

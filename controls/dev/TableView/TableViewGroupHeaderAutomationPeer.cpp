@@ -50,6 +50,28 @@ winrt::hstring TableViewGroupHeaderAutomationPeer::GetClassNameCore()
     return winrt::hstring{ L"TableViewGroupHeader" };
 }
 
+winrt::IVector<winrt::AutomationPeer> TableViewGroupHeaderAutomationPeer::GetChildrenCore()
+{
+    auto const children = __super::GetChildrenCore();
+    auto const header = GetHeader();
+    if (!children || !header)
+    {
+        return children;
+    }
+    // The chevron belongs to the container, not the group; ExpandCollapse already reports its state.
+    auto* const headerImpl = winrt::get_self<TableViewGroupHeader>(header);
+    auto filtered = winrt::single_threaded_vector<winrt::AutomationPeer>();
+    for (auto const& child : children)
+    {
+        auto const peer = child.try_as<winrt::FrameworkElementAutomationPeer>();
+        if (!peer || !headerImpl->IsExpanderPartInternal(peer.Owner()))
+        {
+            filtered.Append(child);
+        }
+    }
+    return filtered;
+}
+
 winrt::hstring TableViewGroupHeaderAutomationPeer::GetNameCore()
 {
     // Read from the live projection rather than the visual tree, so the name reflects current
@@ -84,6 +106,28 @@ winrt::hstring TableViewGroupHeaderAutomationPeer::GetNameCore()
     return __super::GetNameCore();
 }
 
+void TableViewGroupHeaderAutomationPeer::SetFocusCore()
+{
+    // Base peer focuses as Programmatic, which FocusManager coerces (e.g. to Pointer: no focus
+    // visual, and group-expansion focus restore skips it), hence explicit Keyboard.
+    if (auto const header = GetHeader())
+    {
+        if (header.Focus(winrt::FocusState::Keyboard))
+        {
+            return;
+        }
+    }
+
+    __super::SetFocusCore();
+}
+
+void TableViewGroupHeaderAutomationPeer::ShowContextMenuCore()
+{
+    Row(); // Reject a pooled header before the native owner-menu path can run.
+
+    __super::ShowContextMenuCore();
+}
+
 int32_t TableViewGroupHeaderAutomationPeer::GetLevelCore()
 {
     // An app-set AutomationProperties.Level wins, as in the dxaml peers that compute this.
@@ -92,19 +136,7 @@ int32_t TableViewGroupHeaderAutomationPeer::GetLevelCore()
         return provided;
     }
 
-    // 1-based per UIA; 0 means "unknown", the honest answer once the projection info is gone.
-    if (auto const header = GetHeader())
-    {
-        if (auto const info = header.Content().try_as<winrt::TableViewGroupInfo>())
-        {
-            const auto level = info.Level();
-            if (level >= 0)
-            {
-                return level + 1;
-            }
-        }
-    }
-
+    // Grouping is single-level: no synthesized Level (0 = not specified) unless the app sets one.
     return 0;
 }
 
@@ -124,6 +156,7 @@ void TableViewGroupHeaderAutomationPeer::RaiseExpandCollapseAutomationEvent(
 
     try
     {
+        // Raised on this peer so the framework finds the window, then routes it to the EventsSource.
         RaisePropertyChangedEvent(
             winrt::ExpandCollapsePatternIdentifiers::ExpandCollapseStateProperty(),
             box_value(oldState),
@@ -202,11 +235,15 @@ int32_t TableViewGroupHeaderAutomationPeer::Row()
         {
             if (auto const repeater = winrt::get_self<TableView>(owner)->GetRowsRepeaterForPeer())
             {
-                return repeater.GetElementIndex(header);
+                if (const auto index = repeater.GetElementIndex(header); index >= 0)
+                {
+                    return index;
+                }
             }
         }
     }
-    return -1;
+    // A recycled header has no row; -1 would read as a real coordinate.
+    ThrowElementNotAvailable();
 }
 
 int32_t TableViewGroupHeaderAutomationPeer::Column()

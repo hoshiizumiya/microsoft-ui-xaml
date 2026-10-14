@@ -1,13 +1,13 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the project root for license information.
 
-using System;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Tabular;
+using Microsoft.UI.Xaml.Media;
 using TableViewSampleApp.Data;
 using TableViewSampleApp.Helpers;
 using TableViewSampleApp.Models;
@@ -18,58 +18,58 @@ namespace TableViewSampleApp.Pages;
 /// Grid lines visibility: TableView.GridLinesVisibility (None / Horizontal / Vertical / All)
 /// across text and template cells, against default or custom row banding, flat or grouped.
 /// </summary>
-public sealed partial class GridLinesVisibilityPage : Page
+public sealed partial class GridLinesVisibilityPage : SamplePageBase
 {
     private const int InitialRows = 40;
 
-    private TableViewSource? _source;          // created ONCE; reshaped in place, never rebuilt
-    private string _appliedMode = "flat";      // written only after GroupBy/ClearGroupBy returns
-    private string _appliedKey = "Department";
     private int _nextPersonIndex = InitialRows;
-    private bool _isBulkUpdate;
 
     public GridLinesVisibilityPage()
     {
-        _source = TableViewSource.From(People);
+        // <snippet>
+        Source = TableViewSource.From(People);     // created once; reshaped in place, never rebuilt
         InitializeComponent();
-        Loaded += OnPageLoaded;
-        Unloaded += OnPageUnloaded;
-        RefreshReadouts();
+        // </snippet>
+        InitializeSample(Status, Shaping.Attach(PeopleTable, Source));
+
+        // The actions below attach and detach the rows they add and remove themselves.
+        TrackLifetime(
+            () =>
+            {
+                foreach (var person in People)
+                {
+                    person.PropertyChanged += OnPersonChanged;
+                }
+            },
+            () =>
+            {
+                foreach (var person in People)
+                {
+                    person.PropertyChanged -= OnPersonChanged;
+                }
+            });
     }
 
+    // <snippet>
     public ObservableCollection<Person> People { get; } = PersonData.Take(InitialRows);
+    // </snippet>
 
-    public TableViewSource? Source => _source;
-
-    private void OnPageLoaded(object sender, RoutedEventArgs e)
-    {
-        foreach (var person in People)
-        {
-            person.PropertyChanged += OnPersonChanged;
-        }
-
-        RefreshReadouts();
-    }
-
-    private void OnPageUnloaded(object sender, RoutedEventArgs e)
-    {
-        foreach (var person in People)
-        {
-            person.PropertyChanged -= OnPersonChanged;
-        }
-    }
+    // <snippet>
+    public TableViewSource Source { get; }
+    // </snippet>
 
     // ---- Grid lines and banding ---------------------------------------------------------
 
+    // <snippet>
     private void OnGridLinesChanged(object sender, SelectionChangedEventArgs e)
     {
-        // Fires during InitializeComponent (SelectedIndex="3") before the table exists.
-        if (PeopleTable is null || GridLinesText is null)
-        {
-            return;
-        }
+        // Fires during InitializeComponent (SelectedIndex="3") before the table exists. // snippet:skip
+        if (PeopleTable is null || GridLinesText is null) // snippet:skip
+        { // snippet:skip
+            return; // snippet:skip
+        } // snippet:skip
 
-        PeopleTable.GridLinesVisibility = SampleShaping.SelectedTag(GridLinesSelector, "All") switch
+        PeopleTable.GridLinesVisibility = (string)((ComboBoxItem)((ComboBox)sender).SelectedItem).Tag switch
         {
             "None" => TableViewGridLinesVisibility.None,
             "Horizontal" => TableViewGridLinesVisibility.Horizontal,
@@ -78,26 +78,109 @@ public sealed partial class GridLinesVisibilityPage : Page
         };
         SetLastAction(string.Format(CultureInfo.CurrentCulture, "GridLinesVisibility -> {0}", PeopleTable.GridLinesVisibility));
     }
+    // </snippet>
 
+    // <snippet>
     private void OnRowBandingChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (PeopleTable is null || RowBandingText is null)
-        {
-            return;
-        }
+        if (PeopleTable is null || RowBandingText is null) // snippet:skip
+        { // snippet:skip
+            return; // snippet:skip
+        } // snippet:skip
 
-        var custom = SampleShaping.SelectedTag(RowBandingSelector, "default") == "custom";
+        var custom = (string)((ComboBoxItem)((ComboBox)sender).SelectedItem).Tag == "custom";
         PeopleTable.Style = custom ? (Style)Resources["CustomBandingTableViewStyle"] : null;
         SetLastAction(custom
             ? "Row banding -> custom RowBackground / AlternatingRowBackground"
             : "Row banding -> default theme");
+    }
+    // </snippet>
+
+    // ---- Header lines -------------------------------------------------------------------
+
+    private void OnHeaderLinesChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (PeopleTable is null || HeaderLinesText is null)
+        {
+            return;
+        }
+
+        var mode = SampleShaping.SelectedTag(HeaderLinesSelector, "default");
+        SetHeaderLinesResources(mode == "brush");
+        SetColumnSeparatorsHidden(mode == "style");
+        SetLastAction(mode switch
+        {
+            "brush" => "Header lines -> hidden: column separators and the line under the header row",
+            "style" => "Header lines -> column separators hidden; the line under the header row stays",
+            _ => "Header lines -> shown",
+        });
+    }
+
+    // <snippet>
+    private void SetColumnSeparatorsHidden(bool hidden)
+    {
+        PeopleTable.ColumnHeaderStyle = hidden ? (Style)Resources["NoColumnSeparatorsHeaderStyle"] : null;
+    }
+    // </snippet>
+
+    private const string HeaderSeparatorBrushKey = "TableViewHeaderSeparatorBrush";
+
+    // Demo plumbing; an app declares the brush in XAML. {ThemeResource} resolves when a template is
+    // applied, so a runtime switch re-applies the table's template and then restores the scroll.
+    private void SetHeaderLinesResources(bool hidden)
+    {
+        var overrides = (ResourceDictionary)Resources["HiddenHeaderLinesResources"];
+        var tableResources = PeopleTable.Resources;
+        if (hidden == tableResources.ContainsKey(HeaderSeparatorBrushKey))
+        {
+            return;
+        }
+
+        foreach (var (key, value) in overrides)
+        {
+            if (hidden)
+            {
+                tableResources[key] = value;
+            }
+            else
+            {
+                tableResources.Remove(key);
+            }
+        }
+
+        var scroller = FindBodyScroller(PeopleTable);
+        var horizontal = scroller?.HorizontalOffset ?? 0;
+        var vertical = scroller?.VerticalOffset ?? 0;
+        PeopleTable.Template = null;
+        PeopleTable.ClearValue(Control.TemplateProperty);
+        PeopleTable.UpdateLayout();
+        FindBodyScroller(PeopleTable)?.ChangeView(horizontal, vertical, null, disableAnimation: true);
+    }
+
+    private static ScrollViewer? FindBodyScroller(DependencyObject parent)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is ScrollViewer { Name: "PART_BodyScroller" } scroller)
+            {
+                return scroller;
+            }
+
+            if (FindBodyScroller(child) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     // ---- In-cell edits ------------------------------------------------------------------
 
     private void OnPersonChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (sender is not Person person || _isBulkUpdate)
+        if (sender is not Person person || IsBulkUpdating)
         {
             return;
         }
@@ -125,9 +208,9 @@ public sealed partial class GridLinesVisibilityPage : Page
         }
 
         var person = People[2];
-        SetLastAction(SampleShaping.Reselect(PeopleTable, person, People.Count * 2)
+        SetLastAction(SampleShaping.SelectItem(PeopleTable, person)
             ? string.Format(CultureInfo.CurrentCulture, "Selected {0}", person.FullName)
-            : string.Format(CultureInfo.CurrentCulture, "{0} is not displayed (collapsed group?); expand the groups first.", person.FullName));
+            : string.Format(CultureInfo.CurrentCulture, "{0} has no displayed row (collapsed group?); expand the groups first.", person.FullName));
     }
 
     private void OnMoveToNextGroupClick(object sender, RoutedEventArgs e)
@@ -140,10 +223,9 @@ public sealed partial class GridLinesVisibilityPage : Page
 
         // Moves along the key the Group key selector names, so the row always changes group
         // when grouped (and the same value changes when flat).
-        var key = SampleShaping.SelectedTag(GroupKeySelector, "Department");
+        var key = Shaping.SelectedKey;
         var from = SampleShaping.KeyOf(person, key);
-        _isBulkUpdate = true;
-        try
+        using (BeginBulkUpdate())
         {
             switch (key)
             {
@@ -157,10 +239,6 @@ public sealed partial class GridLinesVisibilityPage : Page
                     person.Department = SampleShaping.Next(PersonData.Departments, person.Department);
                     break;
             }
-        }
-        finally
-        {
-            _isBulkUpdate = false;
         }
 
         // GroupBy takes a delegate, not a property path, so the control cannot re-bucket the row
@@ -215,112 +293,4 @@ public sealed partial class GridLinesVisibilityPage : Page
         _nextPersonIndex = InitialRows;
         SetLastAction(string.Format(CultureInfo.CurrentCulture, "Restored the original {0:N0} people", InitialRows));
     }
-
-    private void RefreshReadouts()
-    {
-        if (RowsText is null || GridLinesText is null || RowBandingText is null || PeopleTable is null)
-        {
-            return;
-        }
-
-        RowsText.Text = SampleShaping.RowCountText(People.Count);
-        GridLinesText.Text = PeopleTable.GridLinesVisibility.ToString();
-        RowBandingText.Text = SampleShaping.Label(RowBandingSelector);
-    }
-
-    #region Sample scaffolding (generic; see FIX-PLAN §6)
-
-    private void OnShapingModeChanged(object sender, SelectionChangedEventArgs e) => ApplyShaping(announce: true);
-
-    private void OnGroupKeyChanged(object sender, SelectionChangedEventArgs e) => ApplyShaping(announce: true);
-
-    private void ApplyShaping(bool announce)
-    {
-        // Fires during InitializeComponent (each selector's SelectedIndex="0"), before the
-        // later-declared elements exist. Guard every element this path touches.
-        if (_source is null || PeopleTable is null || ShapingModeSelector is null || GroupKeySelector is null
-            || ExpandAllButton is null || CollapseAllButton is null || ShapingModeText is null)
-        {
-            return;
-        }
-
-        var mode = SampleShaping.SelectedTag(ShapingModeSelector, "flat");
-        var key = SampleShaping.SelectedTag(GroupKeySelector, "Department");
-        var selected = PeopleTable.SelectedItem;
-
-        switch (mode)
-        {
-            case "grouped":
-                // The key selector receives the ROW; the identity selector receives the KEY.
-                _source.GroupBy(item => SampleShaping.KeyOf(item as Person, key), SampleShaping.GroupIdentity);
-                break;
-            // case "hierarchy":
-            // case "groupedHierarchy":
-            //     Hierarchical (tree) rows are not available in this release, so the two matching
-            //     ComboBoxItems ship disabled. TableViewSource and TableView have no hierarchy
-            //     member today. When hierarchy ships, apply it to this same source here, composed
-            //     with the GroupBy stage above rather than replacing it, and set _appliedMode only
-            //     after the call returns.
-            default:
-                _source.ClearGroupBy();
-                mode = "flat";
-                break;
-        }
-
-        _appliedMode = mode;
-        _appliedKey = key;
-
-        // Re-applying GroupBy can drop the selection when the selected row changed group.
-        SampleShaping.Reselect(PeopleTable, selected, People.Count * 2, RefreshReadouts);
-        UpdateShapingGating();
-        if (announce)
-        {
-            SetLastAction(mode == "grouped"
-                ? string.Format(CultureInfo.CurrentCulture, "Shaping -> Grouped by {0}", SampleShaping.Label(GroupKeySelector))
-                : "Shaping -> Flat");
-        }
-    }
-
-    // Call after ANY write to the grouped-on property: from an action or from an in-cell edit.
-    private void ReapplyIfGroupedOn(string? propertyName)
-    {
-        if (_appliedMode == "grouped" && propertyName == _appliedKey)
-        {
-            ApplyShaping(announce: false);
-        }
-    }
-
-    private void UpdateShapingGating()
-    {
-        var grouped = _appliedMode == "grouped";
-        GroupKeySelector.IsEnabled = grouped;
-        ExpandAllButton.IsEnabled = grouped;
-        CollapseAllButton.IsEnabled = grouped;
-        ShapingModeText.Text = SampleShaping.ShapingText(grouped, GroupKeySelector);
-    }
-
-    private void OnExpandAllClick(object sender, RoutedEventArgs e)
-    {
-        PeopleTable.ExpandAllGroups();
-        SetLastAction("Expanded all groups");
-    }
-
-    private void OnCollapseAllClick(object sender, RoutedEventArgs e)
-    {
-        PeopleTable.CollapseAllGroups();
-        SetLastAction("Collapsed all groups");
-    }
-
-    // The only writer of LastActionText.
-    private void SetLastAction(string message)
-    {
-        if (LastActionText is not null)
-        {
-            LastActionText.Text = message;
-        }
-
-        RefreshReadouts();
-    }
-
-    #endregion
 }

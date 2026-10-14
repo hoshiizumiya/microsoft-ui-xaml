@@ -370,7 +370,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                 addCppWinRTProjectionForTypeIfNecessary(provider.UnderlyingType);
             }
 
-            return projectionNamespaces.OrderBy(value => value).ToList();
+            return projectionNamespaces.OrderBy(value => value, StringComparer.Ordinal).ToList();
         }
 
         public String GetterName(int i)

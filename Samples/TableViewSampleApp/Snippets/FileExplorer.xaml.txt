@@ -1,27 +1,20 @@
-<!-- FileExplorerPage.xaml: the table. Name, Type and Size sort by a folders-first key
-     (FileSystemEntry.NameSortKey and so on); Date modified sorts by the DateModified value, not
-     by its display text. The control sorts by itself and shows the direction on the header.
-     Name is the one star column. -->
-<tv:TableView x:Name="FileTable"
-              AutomationProperties.AutomationId="FileExplorerTable"
-              AutomationProperties.Name="Folder contents"
-              ItemsSource="{x:Bind Source}"
-              SelectionMode="Single"
-              IsReadOnly="True"
-              Sorted="OnTableSorted"
-              SelectionChanged="OnSelectionChanged"
-              DoubleTapped="OnRowDoubleTapped"
-              VerticalAlignment="Stretch" MinHeight="320">
-    <tv:TableViewTemplateColumn Header="Name" Width="*" MinWidth="{StaticResource ColMinWidthStar}" CellTemplate="{StaticResource FileNameTemplate}" SortMemberPath="NameSortKey"/>
-    <tv:TableViewTextColumn Header="Type" Width="{StaticResource ColWidthType}" Binding="{Binding TypeDisplay}" SortMemberPath="TypeSortKey"/>
-    <tv:TableViewTextColumn x:Name="DateModifiedColumn" Header="Date modified" Width="{StaticResource ColWidthDateTime}" Binding="{Binding DateModifiedDisplay}" SortMemberPath="DateModified"/>
-    <tv:TableViewTextColumn Header="Size" Width="{StaticResource ColWidthNumber}" Binding="{Binding SizeDisplay}" SortMemberPath="SizeSortKey"/>
-</tv:TableView>
+<!-- The glyph is decorative (Raw); the name carries the row. -->
+<DataTemplate x:Key="FileNameTemplate" x:DataType="models:FileSystemEntry">
+    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="12,0,8,0">
+        <FontIcon Glyph="{x:Bind IconGlyph}" FontSize="14" AutomationProperties.AccessibilityView="Raw"/>
+        <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+    </StackPanel>
+</DataTemplate>
 
-<!-- Filter is the page's primary option; it runs on the same source that groups. -->
-<ComboBox x:Name="FilterSelector" Header="Show" SelectedIndex="0" SelectionChanged="OnFilterChanged">
-    <ComboBoxItem Content="All items" Tag="all"/>
-    <ComboBoxItem Content="Folders only" Tag="folders"/>
-    <ComboBoxItem Content="Files only" Tag="files"/>
-    <ComboBoxItem Content="Match nothing (empty result)" Tag="none"/>
-</ComboBox>
+<tv:TableView
+    x:Name="FileTable"
+    AutomationProperties.Name="Folder contents"
+    ItemsSource="{x:Bind Source}"
+    SelectionMode="Single">
+    <!-- Name, Type and Size sort by a folders-first key; Date modified sorts by the DateModified value,
+         not its display text. -->
+    <tv:TableViewTemplateColumn Header="Name" Width="*" MinWidth="140" CellTemplate="{StaticResource FileNameTemplate}" SortMemberPath="NameSortKey"/>
+    <tv:TableViewColumn Header="Type" Width="140" SortMemberPath="TypeSortKey" DisplayMemberBinding="{Binding TypeDisplay}"/>
+    <tv:TableViewColumn x:Name="DateModifiedColumn" Header="Date modified" Width="150" SortMemberPath="DateModified" DisplayMemberBinding="{Binding DateModifiedDisplay}"/>
+    <tv:TableViewColumn Header="Size" Width="100" SortMemberPath="SizeSortKey" DisplayMemberBinding="{Binding SizeDisplay}"/>
+</tv:TableView>

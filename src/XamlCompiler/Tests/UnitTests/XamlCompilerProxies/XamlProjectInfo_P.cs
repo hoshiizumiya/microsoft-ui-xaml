@@ -21,8 +21,9 @@ namespace Win8Xaml.CompilerProxies
         static PropertyInfo _genXbf64Path;
         static PropertyInfo _genXbfArm64Path;
         static PropertyInfo _targetPlatformMinVersion;
+        static PropertyInfo _codeGenFlagsProperty;
+        static PropertyInfo _usingCSWinRTProperty;
         static PropertyInfo _buildXamlModules;
-        static PropertyInfo _codeGenFlags;
         static PropertyInfo _shouldGenerateTypeInfoCode;
 
         object _instance;
@@ -38,8 +39,9 @@ namespace Win8Xaml.CompilerProxies
             _genXbf64Path = _xamlProjectInfoType.GetProperty("GenXbf64Path");
             _genXbfArm64Path = _xamlProjectInfoType.GetProperty("GenXbfArm64Path");
             _targetPlatformMinVersion = _xamlProjectInfoType.GetProperty("TargetPlatformMinVersion");
+            _codeGenFlagsProperty = _xamlProjectInfoType.GetProperty("CodeGenFlags");
+            _usingCSWinRTProperty = _xamlProjectInfoType.GetProperty("UsingCSWinRT");
             _buildXamlModules = _xamlProjectInfoType.GetProperty("BuildXamlModules");
-            _codeGenFlags = _xamlProjectInfoType.GetProperty("CodeGenFlags");
             _shouldGenerateTypeInfoCode = _xamlProjectInfoType.GetProperty("ShouldGenerateTypeInfoCode");
         }
 
@@ -138,8 +140,14 @@ namespace Win8Xaml.CompilerProxies
         public void SetCodeGenFlags(string flags)
         {
             string enumValue = (flags ?? String.Empty).Replace(';', ',');
-            object value = Enum.Parse(_codeGenFlags.PropertyType, enumValue.Length == 0 ? "Nothing" : enumValue, true);
-            _codeGenFlags.SetValue(_instance, value, null);
+            object value = Enum.Parse(_codeGenFlagsProperty.PropertyType, enumValue.Length == 0 ? "Nothing" : enumValue, true);
+            _codeGenFlagsProperty.SetValue(_instance, value, null);
+        }
+
+        public bool UsingCSWinRT
+        {
+            get { return (bool)_usingCSWinRTProperty.GetValue(_instance, null); }
+            set { _usingCSWinRTProperty.SetValue(_instance, value); }
         }
 
         public Dictionary<String, String> ClassToHeaderFileMap

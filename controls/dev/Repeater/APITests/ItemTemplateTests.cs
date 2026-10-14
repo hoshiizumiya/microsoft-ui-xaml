@@ -5,6 +5,7 @@ using Common;
 using MUXControlsTestApp.Utilities;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
@@ -19,13 +20,14 @@ using Microsoft.UI.Private.Controls;
 using WEX.TestExecution;
 using WEX.TestExecution.Markup;
 using WEX.Logging.Interop;
+using static Microsoft.UI.Xaml.Tests.MUXControls.ApiTests.RepeaterTests.Common.HResults;
 
 namespace Microsoft.UI.Xaml.Tests.MUXControls.ApiTests.RepeaterTests
 {
     using RecyclingElementFactory = Microsoft.UI.Xaml.Controls.RecyclingElementFactory;
 
     [TestClass]
-    public class ItemTemplateTests : ApiTestBase
+    public partial class ItemTemplateTests : ApiTestBase
     {
         [TestMethod]
         public void ValidateRecycling()
@@ -253,16 +255,28 @@ namespace Microsoft.UI.Xaml.Tests.MUXControls.ApiTests.RepeaterTests
         [TestMethod]
         public void ValidateDataTemplateWithElementNameBinding()
         {
-            ValidateDataTemplateWithElementNameBinding(useNestedElements: false);
+            ValidateDataTemplateWithElementNameBinding(useNestedElements: false, useDerivedRepeater: false);
         }
 
         [TestMethod]
         public void ValidateDataTemplateWithNestedElementNameBinding()
         {
-            ValidateDataTemplateWithElementNameBinding(useNestedElements: true);
+            ValidateDataTemplateWithElementNameBinding(useNestedElements: true, useDerivedRepeater: false);
         }
 
-        private void ValidateDataTemplateWithElementNameBinding(bool useNestedElements)
+        [TestMethod]
+        public void ValidateDataTemplateWithElementNameBindingInDerivedRepeater()
+        {
+            ValidateDataTemplateWithElementNameBinding(useNestedElements: false, useDerivedRepeater: true);
+        }
+
+        [TestMethod]
+        public void ValidateDataTemplateWithNestedElementNameBindingInDerivedRepeater()
+        {
+            ValidateDataTemplateWithElementNameBinding(useNestedElements: true, useDerivedRepeater: true);
+        }
+
+        private void ValidateDataTemplateWithElementNameBinding(bool useNestedElements, bool useDerivedRepeater)
         {
             const int numItems = 5;
             ItemsRepeater itemsRepeater = null;
@@ -300,13 +314,11 @@ namespace Microsoft.UI.Xaml.Tests.MUXControls.ApiTests.RepeaterTests
                     Text = "DataSource"
                 };
 
-                itemsRepeater = new ItemsRepeater()
-                {
-                    Name = "itemsRepeater",
-                    ItemsSource = Enumerable.Range(0, numItems).Select(i => i.ToString()),
-                    Layout = new StackLayout(),
-                    ItemTemplate = dataTemplate
-                };
+                itemsRepeater = useDerivedRepeater ? new DerivedItemsRepeater() : new ItemsRepeater();
+                itemsRepeater.Name = "itemsRepeater";
+                itemsRepeater.ItemsSource = Enumerable.Range(0, numItems).Select(i => i.ToString());
+                itemsRepeater.Layout = new StackLayout();
+                itemsRepeater.ItemTemplate = dataTemplate;
 
                 stackPanel.Children.Add(siblingTextBlock);
                 stackPanel.Children.Add(itemsRepeater);
@@ -320,26 +332,279 @@ namespace Microsoft.UI.Xaml.Tests.MUXControls.ApiTests.RepeaterTests
 
             RunOnUIThread.Execute(() =>
             {
-                Verify.AreEqual(numItems, VisualTreeHelper.GetChildrenCount(itemsRepeater));
+                Verify.AreEqual(useDerivedRepeater, itemsRepeater is DerivedItemsRepeater);
+                VerifyElementNameBoundItems(itemsRepeater, numItems, firstItem: 0, useNestedElements, expectedTag: "DataSource");
 
-                for (int i = 0; i < numItems; i++)
+                // Sequence: replace the ItemsSource after the first bind. The newly realized items must bind as well.
+                itemsRepeater.ItemsSource = Enumerable.Range(100, numItems).Select(i => i.ToString());
+                Content.UpdateLayout();
+            });
+
+            IdleSynchronizer.Wait();
+
+            RunOnUIThread.Execute(() =>
+            {
+                VerifyElementNameBoundItems(itemsRepeater, numItems, firstItem: 100, useNestedElements, expectedTag: "DataSource");
+
+                // Sequence: change the named source after the bind. The bound items must follow it.
+                var siblingTextBlock = (TextBlock)((StackPanel)Content).Children[0];
+                siblingTextBlock.Text = "DataSourceChanged";
+                Content.UpdateLayout();
+            });
+
+            IdleSynchronizer.Wait();
+
+            RunOnUIThread.Execute(() =>
+            {
+                VerifyElementNameBoundItems(itemsRepeater, numItems, firstItem: 100, useNestedElements, expectedTag: "DataSourceChanged");
+
+                itemsRepeater.ItemsSource = null;
+                Content.UpdateLayout();
+            });
+        }
+
+        private static void VerifyElementNameBoundItems(ItemsRepeater itemsRepeater, int numItems, int firstItem, bool useNestedElements, string expectedTag)
+        {
+            Verify.AreEqual(numItems, VisualTreeHelper.GetChildrenCount(itemsRepeater));
+
+            for (int i = 0; i < numItems; i++)
+            {
+                TextBlock itemTextBlock = null;
+
+                if (useNestedElements)
                 {
-                    TextBlock itemTextBlock = null;
-
-                    if (useNestedElements)
-                    {
-                        Border itemBorder = itemsRepeater.TryGetElement(i) as Border;
-                        itemTextBlock = itemBorder.Child as TextBlock;
-                    }
-                    else
-                    {
-                        itemTextBlock = itemsRepeater.TryGetElement(i) as TextBlock;
-                    }
-
-                    Verify.IsNotNull(itemTextBlock);
-                    Verify.AreEqual(i.ToString(), itemTextBlock.Text);
-                    Verify.AreEqual("DataSource", itemTextBlock.Tag);
+                    Border itemBorder = itemsRepeater.TryGetElement(i) as Border;
+                    itemTextBlock = itemBorder.Child as TextBlock;
                 }
+                else
+                {
+                    itemTextBlock = itemsRepeater.TryGetElement(i) as TextBlock;
+                }
+
+                Verify.IsNotNull(itemTextBlock);
+                Verify.AreEqual((firstItem + i).ToString(), itemTextBlock.Text);
+                Verify.AreEqual(expectedTag, itemTextBlock.Tag, "Tag of item " + i + " (ElementName=siblingTextBlock)");
+            }
+        }
+
+        // ElementName lookup from an inner repeater's ItemTemplate, with nested repeaters. The lookup uses the nearest
+        // repeater ancestor first (its namescope is the outer item's template namescope), then the next repeater
+        // ancestor (the page namescope). This must hold whether each repeater is an ItemsRepeater or a subclass.
+        [TestMethod]
+        public void ValidateNestedRepeatersElementNameBinding()
+        {
+            ValidateNestedRepeatersElementNameBinding(useDerivedOuterRepeater: false, useDerivedInnerRepeater: false);
+        }
+
+        [TestMethod]
+        public void ValidateNestedRepeatersElementNameBindingWithDerivedInnerRepeater()
+        {
+            ValidateNestedRepeatersElementNameBinding(useDerivedOuterRepeater: false, useDerivedInnerRepeater: true);
+        }
+
+        [TestMethod]
+        public void ValidateNestedRepeatersElementNameBindingWithDerivedOuterRepeater()
+        {
+            ValidateNestedRepeatersElementNameBinding(useDerivedOuterRepeater: true, useDerivedInnerRepeater: false);
+        }
+
+        [TestMethod]
+        public void ValidateNestedRepeatersElementNameBindingWithDerivedRepeaters()
+        {
+            ValidateNestedRepeatersElementNameBinding(useDerivedOuterRepeater: true, useDerivedInnerRepeater: true);
+        }
+
+        private void ValidateNestedRepeatersElementNameBinding(bool useDerivedOuterRepeater, bool useDerivedInnerRepeater)
+        {
+            const int numOuterItems = 2;
+            const int numInnerItems = 3;
+            ItemsRepeater outerRepeater = null;
+
+            RunOnUIThread.Execute(() =>
+            {
+                // MUXControlsTestApp.Samples.MyItemsRepeater is an app subclass known to the app's XAML metadata.
+                string outerTag = useDerivedOuterRepeater ? "local:MyItemsRepeater" : "controls:ItemsRepeater";
+                string innerTag = useDerivedInnerRepeater ? "local:MyItemsRepeater" : "controls:ItemsRepeater";
+
+                var root = (StackPanel)XamlReader.Load(
+                    @"<StackPanel xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+                                  xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+                                  xmlns:controls='using:Microsoft.UI.Xaml.Controls'
+                                  xmlns:local='using:MUXControlsTestApp.Samples'
+                                  Width='300'>
+                        <TextBlock x:Name='pageTextBlock' Text='PageSource'/>
+                        <TextBlock x:Name='sharedTextBlock' Text='PageShared'/>
+                        <" + outerTag + @" x:Name='outerRepeater'>
+                            <" + outerTag + @".ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel>
+                                        <TextBlock x:Name='outerItemTextBlock' Text='OuterItemSource'/>
+                                        <TextBlock x:Name='sharedTextBlock' Text='OuterItemShared'/>
+                                        <" + innerTag + @" x:Name='innerRepeater' ItemsSource='{Binding}'>
+                                            <" + innerTag + @".ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border>
+                                                        <StackPanel>
+                                                            <TextBlock Text='{Binding}' Tag='{Binding ElementName=pageTextBlock, Path=Text}'/>
+                                                            <TextBlock Tag='{Binding ElementName=outerItemTextBlock, Path=Text}'/>
+                                                            <TextBlock Tag='{Binding ElementName=sharedTextBlock, Path=Text}'/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </" + innerTag + @".ItemTemplate>
+                                        </" + innerTag + @">
+                                    </StackPanel>
+                                </DataTemplate>
+                            </" + outerTag + @".ItemTemplate>
+                        </" + outerTag + @">
+                    </StackPanel>");
+
+                outerRepeater = (ItemsRepeater)root.FindName("outerRepeater");
+                outerRepeater.ItemsSource = Enumerable.Range(0, numOuterItems)
+                    .Select(o => Enumerable.Range(0, numInnerItems).Select(i => o + "." + i).ToList())
+                    .ToList();
+
+                Content = root;
+                Content.UpdateLayout();
+            });
+
+            IdleSynchronizer.Wait();
+
+            RunOnUIThread.Execute(() =>
+            {
+                Verify.AreEqual(useDerivedOuterRepeater, outerRepeater is MUXControlsTestApp.Samples.MyItemsRepeater);
+                Verify.AreEqual(numOuterItems, VisualTreeHelper.GetChildrenCount(outerRepeater));
+
+                for (int o = 0; o < numOuterItems; o++)
+                {
+                    var outerItem = (StackPanel)outerRepeater.TryGetElement(o);
+                    Verify.IsNotNull(outerItem);
+                    var innerRepeater = (ItemsRepeater)outerItem.Children[2];
+                    Verify.AreEqual(useDerivedInnerRepeater, innerRepeater is MUXControlsTestApp.Samples.MyItemsRepeater);
+                    Verify.AreEqual(numInnerItems, VisualTreeHelper.GetChildrenCount(innerRepeater));
+
+                    for (int i = 0; i < numInnerItems; i++)
+                    {
+                        var innerItem = (Border)innerRepeater.TryGetElement(i);
+                        Verify.IsNotNull(innerItem);
+                        var innerItemPanel = (StackPanel)innerItem.Child;
+                        var toPage = (TextBlock)innerItemPanel.Children[0];
+                        var toOuterItem = (TextBlock)innerItemPanel.Children[1];
+                        var toShared = (TextBlock)innerItemPanel.Children[2];
+                        string item = o + "." + i;
+
+                        Verify.AreEqual(item, toPage.Text);
+                        Verify.AreEqual("PageSource", toPage.Tag, "Item " + item + ": ElementName=pageTextBlock (page namescope)");
+                        Verify.AreEqual("OuterItemSource", toOuterItem.Tag, "Item " + item + ": ElementName=outerItemTextBlock (outer item namescope)");
+                        // The name exists in the outer item and in the page namescopes. The nearest repeater's namescope wins.
+                        Verify.AreEqual("OuterItemShared", toShared.Tag, "Item " + item + ": ElementName=sharedTextBlock (nearest namescope wins)");
+                    }
+                }
+
+                outerRepeater.ItemsSource = null;
+                Content.UpdateLayout();
+            });
+        }
+
+        // Re-entrancy: the ElementName binding's target property-changed callback mutates the subclass's ItemsSource when
+        // the bound value first arrives. The repeater must realize the new items, their bindings must resolve, and the
+        // TwoWay binding must keep flowing in both directions afterwards.
+        [TestMethod]
+        public void ValidateElementNameBindingInDerivedRepeaterWithReentrantItemsSourceChange()
+        {
+            const int numItems = 3;
+            const int numAddedItems = 2;
+            ItemsRepeater itemsRepeater = null;
+            TextBlock siblingTextBlock = null;
+            var items = new ObservableCollection<string>(Enumerable.Range(0, numItems).Select(i => i.ToString()));
+            int reentrantChangeCount = 0;
+            var hookedElements = new HashSet<UIElement>();
+
+            RunOnUIThread.Execute(() =>
+            {
+                var dataTemplate = XamlReader.Load(
+                    @"<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'>
+                        <TextBlock Text='{Binding}' Tag='{Binding ElementName=siblingTextBlock, Path=Text, Mode=TwoWay}'/>
+                    </DataTemplate>") as DataTemplate;
+
+                var stackPanel = new StackPanel() { Width = 200 };
+
+                siblingTextBlock = new TextBlock()
+                {
+                    Name = "siblingTextBlock",
+                    Text = "DataSource"
+                };
+
+                itemsRepeater = new DerivedItemsRepeater()
+                {
+                    ItemsSource = items,
+                    Layout = new StackLayout(),
+                    ItemTemplate = dataTemplate
+                };
+
+                itemsRepeater.ElementPrepared += (sender, args) =>
+                {
+                    var element = (TextBlock)args.Element;
+                    if (!hookedElements.Add(element))
+                    {
+                        return;
+                    }
+
+                    element.RegisterPropertyChangedCallback(FrameworkElement.TagProperty, (d, dp) =>
+                    {
+                        if (((FrameworkElement)d).Tag != null && reentrantChangeCount == 0)
+                        {
+                            reentrantChangeCount++;
+                            for (int i = 0; i < numAddedItems; i++)
+                            {
+                                items.Add("added" + i);
+                            }
+                        }
+                    });
+                };
+
+                stackPanel.Children.Add(siblingTextBlock);
+                stackPanel.Children.Add(itemsRepeater);
+
+                Content = stackPanel;
+                Content.UpdateLayout();
+            });
+
+            IdleSynchronizer.Wait();
+
+            RunOnUIThread.Execute(() =>
+            {
+                // Let the repeater realize the items added by the callback.
+                Content.UpdateLayout();
+            });
+
+            IdleSynchronizer.Wait();
+
+            RunOnUIThread.Execute(() =>
+            {
+                Verify.AreEqual(1, reentrantChangeCount, "The bound value reached the item and the callback mutated ItemsSource once");
+                Verify.AreEqual(numItems + numAddedItems, VisualTreeHelper.GetChildrenCount(itemsRepeater));
+
+                for (int i = 0; i < numItems + numAddedItems; i++)
+                {
+                    var itemTextBlock = (TextBlock)itemsRepeater.TryGetElement(i);
+                    Verify.IsNotNull(itemTextBlock);
+                    Verify.AreEqual(items[i], itemTextBlock.Text);
+                    Verify.AreEqual("DataSource", itemTextBlock.Tag, "Tag of item " + i);
+                }
+
+                // Source -> target still flows.
+                siblingTextBlock.Text = "DataSourceChanged";
+                Content.UpdateLayout();
+
+                for (int i = 0; i < numItems + numAddedItems; i++)
+                {
+                    Verify.AreEqual("DataSourceChanged", ((TextBlock)itemsRepeater.TryGetElement(i)).Tag, "Tag of item " + i + " after the source changed");
+                }
+
+                // Target -> source (TwoWay) still flows.
+                ((TextBlock)itemsRepeater.TryGetElement(0)).Tag = "FromItem";
+                Verify.AreEqual("FromItem", siblingTextBlock.Text);
 
                 itemsRepeater.ItemsSource = null;
                 Content.UpdateLayout();
@@ -423,6 +688,11 @@ namespace Microsoft.UI.Xaml.Tests.MUXControls.ApiTests.RepeaterTests
             });
         }
 
+        // Scenario: show items with empty DataTemplates (markup, code, live tree) next to a template of 20px items.
+        // Expected: empty templates take no space; 10 non-empty items take 200px (within 1px), also after switching
+        //           templates.
+        // A failure means: empty templates could reserve space or crash, or a template switch would not refresh the
+        //                  items.
         [TestMethod]
         public void ValidateNoSizeWhenEmptyDataTemplate()
         {
@@ -456,7 +726,41 @@ namespace Microsoft.UI.Xaml.Tests.MUXControls.ApiTests.RepeaterTests
 
                 Verify.IsLessThan(codeAuthoredRepeater.RenderSize.Width, 0.0001);
                 Verify.IsLessThan(codeAuthoredRepeater.RenderSize.Height, 0.0001);
+
+                // An empty markup DataTemplate set directly as ItemTemplate on a repeater hosted in the live tree
+                // must request no space, while the same items with a non-empty template do get laid out.
+                var emptyTemplateRepeater = new ItemsRepeater() {
+                    ItemsSource = Enumerable.Range(0, 10).Select(i => string.Format("Item #{0}", i)),
+                    ItemTemplate = (DataTemplate)XamlReader.Load(@"<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' />"),
+                    VerticalAlignment = VerticalAlignment.Top
+                };
+                var nonEmptyTemplateRepeater = new ItemsRepeater() {
+                    ItemsSource = Enumerable.Range(0, 10).Select(i => string.Format("Item #{0}", i)),
+                    ItemTemplate = (DataTemplate)XamlReader.Load(@"<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Border Height='20' Width='20'/></DataTemplate>"),
+                    VerticalAlignment = VerticalAlignment.Top
+                };
+                var panel = new StackPanel();
+                panel.Children.Add(emptyTemplateRepeater);
+                panel.Children.Add(nonEmptyTemplateRepeater);
+                Content = panel;
+                Content.UpdateLayout();
+
+                Verify.AreEqual(0.0, emptyTemplateRepeater.DesiredSize.Height, "Empty DataTemplate: no height requested.");
+                Verify.AreEqual(0.0, emptyTemplateRepeater.ActualHeight, "Empty DataTemplate: no height rendered.");
+                // 20px items are whole physical pixels at 100/125/150/175/200% scale; the tolerance only absorbs
+                // layout rounding and is far below one item height, so the item count is still asserted.
+                VerifyHeight(200.0, nonEmptyTemplateRepeater.ActualHeight, "Non-empty template control: 10 items x 20px.");
+
+                // Switching to a non-empty template clears the empty-template state.
+                emptyTemplateRepeater.ItemTemplate = (DataTemplate)XamlReader.Load(@"<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Border Height='20' Width='20'/></DataTemplate>");
+                Content.UpdateLayout();
+                VerifyHeight(200.0, emptyTemplateRepeater.ActualHeight, "After switching to a non-empty template, items are laid out.");
             });
+        }
+
+        private static void VerifyHeight(double expected, double actual, string message)
+        {
+            Verify.IsLessThan(Math.Abs(expected - actual), 1.0, string.Format("{0} Expected {1}, actual {2}.", message, expected, actual));
         }
 
         [TestMethod]
@@ -767,6 +1071,206 @@ namespace Microsoft.UI.Xaml.Tests.MUXControls.ApiTests.RepeaterTests
             };
         }
 
+        // Scenario: resolve elements through a RecyclingElementFactory with no SelectTemplateKey handler, an unknown
+        //           key and an empty key.
+        // Expected: the handler receives the item and owner, its key selects the template, and invalid setups fail with
+        //           E_FAIL.
+        // A failure means: items could be created from the wrong template or fail without a clear error.
+        [TestMethod]
+        [TestProperty("Description", "Verifies RecyclingElementFactory template key resolution: RecyclePool getter, SelectTemplateKey arguments, and E_FAIL for missing handler, unknown key and empty key.")]
+        public void VerifyRecyclingElementFactoryTemplateKeyValidation()
+        {
+            RunOnUIThread.Execute(() =>
+            {
+                var pool = new RecyclePool();
+                var factory = new RecyclingElementFactory() { RecyclePool = pool };
+                Verify.AreSame(pool, factory.RecyclePool);
+
+                factory.Templates["Text"] = (DataTemplate)XamlReader.Load(@"<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><TextBlock Text='{Binding}'/></DataTemplate>");
+                factory.Templates["Button"] = (DataTemplate)XamlReader.Load(@"<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Button Content='{Binding}'/></DataTemplate>");
+                var owner = new StackPanel();
+
+                Log.Comment("Multiple templates and no SelectTemplateKey handler.");
+                Verify.AreEqual(E_FAIL, CaptureHResult(() => factory.GetElement(new ElementFactoryGetArgs() { Data = 1, Parent = owner })));
+
+                string keyToReturn = "Missing";
+                object observedData = null;
+                UIElement observedOwner = null;
+                factory.SelectTemplateKey += (sender, args) =>
+                {
+                    Verify.AreSame(factory, sender);
+                    observedData = args.DataContext;
+                    observedOwner = args.Owner;
+                    args.TemplateKey = keyToReturn;
+                };
+
+                Log.Comment("SelectTemplateKey returns a key that is not in Templates.");
+                Verify.AreEqual(E_FAIL, CaptureHResult(() => factory.GetElement(new ElementFactoryGetArgs() { Data = 2, Parent = owner })));
+                Verify.AreEqual(2, observedData);
+                Verify.AreSame(owner, observedOwner);
+
+                Log.Comment("SelectTemplateKey returns an empty key.");
+                keyToReturn = string.Empty;
+                Verify.AreEqual(E_FAIL, CaptureHResult(() => factory.GetElement(new ElementFactoryGetArgs() { Data = 3, Parent = owner })));
+
+                Log.Comment("SelectTemplateKey returns a valid key.");
+                keyToReturn = "Button";
+                var element = factory.GetElement(new ElementFactoryGetArgs() { Data = 4, Parent = owner });
+                Verify.IsTrue(element is Button, "The template selected by key is used.");
+                keyToReturn = "Text";
+                element = factory.GetElement(new ElementFactoryGetArgs() { Data = 5, Parent = owner });
+                Verify.IsTrue(element is TextBlock, "The template selected by key is used.");
+            });
+        }
+
+        // Scenario: assign a Templates map with one template to a RecyclingElementFactory, and register one template
+        //           under an empty key.
+        // Expected: the single template is used without a SelectTemplateKey handler; the empty-key setup fails with
+        //           E_FAIL.
+        // A failure means: apps replacing the template map would still get elements from the old templates.
+        [TestMethod]
+        [TestProperty("Description", "Verifies that a Templates map assigned to RecyclingElementFactory is used, and that a single template registered under an empty key is rejected.")]
+        public void VerifyRecyclingElementFactoryTemplatesSetter()
+        {
+            RunOnUIThread.Execute(() =>
+            {
+                var template = (DataTemplate)XamlReader.Load(@"<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Button Content='{Binding}'/></DataTemplate>");
+                var owner = new StackPanel();
+
+                var factory = new RecyclingElementFactory() { RecyclePool = new RecyclePool() };
+                factory.Templates = new Dictionary<string, DataTemplate>() { { "Only", template } };
+                Verify.AreEqual(1, factory.Templates.Count);
+                Verify.IsTrue(factory.Templates.ContainsKey("Only"));
+                var element = factory.GetElement(new ElementFactoryGetArgs() { Data = 1, Parent = owner });
+                Verify.IsTrue(element is Button, "The single template is used without a SelectTemplateKey handler.");
+
+                var emptyKeyFactory = new RecyclingElementFactory() { RecyclePool = new RecyclePool() };
+                emptyKeyFactory.Templates = new Dictionary<string, DataTemplate>() { { string.Empty, template } };
+                Verify.AreEqual(E_FAIL, CaptureHResult(() => emptyKeyFactory.GetElement(new ElementFactoryGetArgs() { Data = 1, Parent = owner })));
+            });
+        }
+
+        // Scenario: use a DataTemplateSelector that returns null for an item.
+        // Expected: layout fails with E_INVALIDARG.
+        // A failure means: a selector bug in an app would be hidden instead of reported clearly.
+        [TestMethod]
+        [TestProperty("Description", "Verifies a DataTemplateSelector returning null for an item makes layout fail with E_INVALIDARG (message intentionally not asserted, see VerifyNullTemplateGivesMeaningfullError).")]
+        public void VerifyNullTemplateFromSelectorFailsWithInvalidArgument()
+        {
+            RunOnUIThread.Execute(() =>
+            {
+                var repeater = new ItemsRepeater() {
+                    ItemsSource = Enumerable.Range(0, 3),
+                    ItemTemplate = new DataTemplateSelector()
+                };
+                Content = repeater;
+
+                int hresult = CaptureHResult(() => Content.UpdateLayout());
+                // Set content to null so the test app does not try to run layout again.
+                Content = null;
+                Verify.AreEqual(E_INVALIDARG, hresult);
+            });
+        }
+
+        // Scenario: subscribe two SelectTemplateKey handlers on a RecyclingElementFactory, create an element, remove one
+        //           handler and create another element.
+        // Expected: the removed handler is not called for the second element, while the remaining handler still picks the
+        //           template.
+        // A failure means: removed template-selection handlers would keep running and could pick the wrong template.
+        [TestMethod]
+        [TestProperty("Description", "Verifies SelectTemplateKey handlers stop being called once removed.")]
+        public void VerifySelectTemplateKeyHandlerRemoval()
+        {
+            RunOnUIThread.Execute(() =>
+            {
+                var factory = new RecyclingElementFactory() { RecyclePool = new RecyclePool() };
+                factory.Templates["Text"] = (DataTemplate)XamlReader.Load("<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><TextBlock/></DataTemplate>");
+                factory.Templates["Button"] = (DataTemplate)XamlReader.Load("<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Button/></DataTemplate>");
+                int removedHandlerCalls = 0;
+                int remainingHandlerCalls = 0;
+                var keysSeenByRemainingHandler = new List<string>();
+                global::Windows.Foundation.TypedEventHandler<RecyclingElementFactory, SelectTemplateEventArgs> removedHandler = (sender, args) =>
+                {
+                    removedHandlerCalls++;
+                    args.TemplateKey = "Button";
+                };
+                factory.SelectTemplateKey += (sender, args) =>
+                {
+                    remainingHandlerCalls++;
+                    keysSeenByRemainingHandler.Add(args.TemplateKey ?? "<null>");
+                    args.TemplateKey = "Text";
+                    Verify.AreEqual("Text", args.TemplateKey);
+                };
+                factory.SelectTemplateKey += removedHandler;
+                var owner = new StackPanel();
+
+                var first = factory.GetElement(new ElementFactoryGetArgs() { Data = 1, Parent = owner });
+                Verify.AreEqual(1, removedHandlerCalls);
+                Verify.AreEqual(1, remainingHandlerCalls);
+                Verify.IsTrue(first is Button, "The last handler to set TemplateKey wins while both are subscribed.");
+
+                factory.SelectTemplateKey -= removedHandler;
+                var second = factory.GetElement(new ElementFactoryGetArgs() { Data = 2, Parent = owner });
+                Verify.AreEqual(1, removedHandlerCalls, "The removed handler is not called again.");
+                Verify.AreEqual(2, remainingHandlerCalls);
+                Verify.IsTrue(second is TextBlock, "Only the remaining handler picks the template now.");
+                Log.Comment("TemplateKey seen on entry: " + string.Join(",", keysSeenByRemainingHandler));
+                Verify.AreEqual(2, keysSeenByRemainingHandler.Count);
+                Verify.IsTrue(string.IsNullOrEmpty(keysSeenByRemainingHandler[0]), "TemplateKey starts empty for the first element.");
+                Verify.IsTrue(string.IsNullOrEmpty(keysSeenByRemainingHandler[1]), "TemplateKey starts empty again for the second element (not left over from the first).");
+            });
+        }
+
+        // Scenario: use a DataTemplateSelector that returns null for an item and throws InvalidOperationException from the
+        //           container overload that ItemsRepeater tries next.
+        // Expected: layout fails with that exception's HRESULT (COR_E_INVALIDOPERATION), not a generic invalid-argument error.
+        // A failure means: errors raised by an app's template selector would be swallowed or replaced, hiding the real cause.
+        [TestMethod]
+        [TestProperty("Description", "Verifies an error other than E_INVALIDARG thrown by DataTemplateSelector.SelectTemplate(item, container) is propagated by layout.")]
+        public void VerifySelectorErrorIsPropagated()
+        {
+            RunOnUIThread.Execute(() =>
+            {
+                var repeater = new ItemsRepeater() {
+                    ItemsSource = Enumerable.Range(0, 3),
+                    ItemTemplate = new ThrowingContainerSelector()
+                };
+                Content = repeater;
+
+                int hresult = CaptureHResult(() => Content.UpdateLayout());
+                // Set content to null so the test app does not try to run layout again.
+                Content = null;
+                Verify.AreEqual(COR_E_INVALIDOPERATION, hresult);
+            });
+        }
+
+        private partial class ThrowingContainerSelector : DataTemplateSelector
+        {
+            protected override DataTemplate SelectTemplateCore(object item)
+            {
+                return null;
+            }
+
+            protected override DataTemplate SelectTemplateCore(object item, DependencyObject container)
+            {
+                throw new InvalidOperationException("Selector failure");
+            }
+        }
+
+        private static int CaptureHResult(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception e)
+            {
+                Log.Comment($"Caught {e.GetType().Name}: HResult=0x{e.HResult:X8} '{e.Message}'");
+                return e.HResult;
+            }
+            return 0;
+        }
+
         private List<UIElement> GetAllElementsFromPool(RecyclePool pool, string key="")
         {
             List<UIElement> elements = new List<UIElement>();
@@ -809,5 +1313,11 @@ namespace Microsoft.UI.Xaml.Tests.MUXControls.ApiTests.RepeaterTests
             return (((int)item) % 2 == 0) ? TemplateEven : TemplateOdd;
         }
 
+    }
+
+    // An app-style ItemsRepeater subclass created only from code (not referenced from XAML). ElementName lookup
+    // in its ItemTemplate must work as it does for ItemsRepeater.
+    public partial class DerivedItemsRepeater : ItemsRepeater
+    {
     }
 }
