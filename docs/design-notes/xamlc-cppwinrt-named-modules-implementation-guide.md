@@ -14,8 +14,8 @@ Changes to this feature should preserve all of the following:
 6. XamlC `.xaml.g.h` files are declaration-free sentinels in module mode and normal declaration headers in header mode.
 7. C++/WinRT `<Class>.g.h` remains the producer scaffold and is absorbed by non-App per-class XamlC interfaces under `WINRT_IMPORT_MODULE`.
 8. App is special: it normally has no `App.g.h` and the App XamlC interface must not require one.
-9. Generated Pass2/TypeInfo/BindingInfo `.cpp` files are ordinary translation units: no `module;`, no named module declaration, and no `import std;`.
-10. Ordinary generated TUs establish textual STL/system ownership before their first module import.
+9. Generated Pass2/TypeInfo/BindingInfo `.cpp` files are ordinary translation units. They import `std` and have no module declaration.
+10. Ordinary generated TUs include Windows SDK and C++/WinRT macro headers before `import std;`, then import the required WinRT and XamlC modules.
 11. `AdditionalBMIDirectories` is only a BMI lookup mechanism; declarations still require explicit imports.
 12. Module add/remove/rename lifetime follows the complete XAML project state, not only the files re-harvested in the current incremental pass.
 
@@ -42,7 +42,7 @@ import std;
 import winrt_base;
 ```
 
-`WriteImplementationUnitPreamble` is only for ordinary generated `.cpp` consumers. It must not emit `module;` or `import std;`.
+`WriteImplementationUnitPreamble` emits `import std;` first among the imports for ordinary generated `.cpp` consumers.
 
 ### `XamlCodeGenerator.cs`
 
@@ -302,8 +302,8 @@ It should assert:
 - root exports only per-class modules;
 - no current Support module;
 - BindingInfo/TypeInfo IFCs are independently named;
-- ordinary generated `.cpp` contains no `module;` and no `import std;`;
-- textual STL includes precede the first module import;
+- ordinary generated `.cpp` imports `std` before its other imports and has no module declaration;
+- ordinary generated `.cpp` contains only native SDK and macro angle-bracket includes;
 - user-authored XAML `.cpp` explicitly imports its per-class XamlC module;
 - real NuGet package consumer builds in module mode;
 - product sample builds in Debug and Release;

@@ -200,31 +200,26 @@ function Assert-XamlGraph([string]$Directory, [string]$Namespace, [string[]]$Cla
     }
 }
 
-function Assert-OrdinaryGeneratedConsumer([string]$Path, [string[]]$RequiredImports, [string[]]$ExpectedTextualHeaders) {
+function Assert-OrdinaryGeneratedConsumer([string]$Path, [string[]]$RequiredImports) {
     $text = Get-Content $Path -Raw
-    if ($text -match '(?m)^module;$' -or $text -match '(?m)^module\s+[^;]+;') {
+    if ($text -match '(?m)^(?:export\s+)?module(?:\s+[^;\r\n]+)?;') {
         throw "Ordinary generated TU became a module unit: $Path"
     }
-    if ($text.Contains('import std;')) { throw "Ordinary generated TU imports std instead of owning STL textually: $Path" }
     if ($text -match '\.xaml\.g\.hpp') { throw "Ordinary generated TU refers to the obsolete XAML header contract: $Path" }
     if (-not $text.Contains('#define WINRT_IMPORT_MODULE')) { throw "Ordinary generated TU lacks WINRT_IMPORT_MODULE: $Path" }
     if (-not $text.Contains('import winrt_base;')) { throw "Ordinary generated TU lacks import winrt_base: $Path" }
 
-    $actualTextualHeaders = @([regex]::Matches($text, '(?m)^#include <([^>]+)>\r?$') | ForEach-Object {
-        $_.Groups[1].Value
-    } | Where-Object {
-        $_ -notin @('windows.h', 'unknwn.h', 'winrt/base_macros.h')
-    })
-    if (-not [string]::Equals(($actualTextualHeaders -join "`n"), ($ExpectedTextualHeaders -join "`n"), [StringComparison]::Ordinal)) {
-        throw "Unexpected textual STL headers in $Path. Expected [$($ExpectedTextualHeaders -join ', ')], found [$($actualTextualHeaders -join ', ')]."
+    $stdImport = [regex]::Match($text, '(?m)^import std;\r?$')
+    $firstImport = [regex]::Match($text, '(?m)^import\s+')
+    if (-not $stdImport.Success -or $stdImport.Index -ne $firstImport.Index) {
+        throw "Ordinary generated TU must import std before its other modules: $Path"
     }
-
-    $firstImport = $text.IndexOf('import ', [StringComparison]::Ordinal)
-    if ($firstImport -lt 0) { throw "Ordinary generated TU has no named-module imports: $Path" }
-    foreach ($header in $ExpectedTextualHeaders) {
-        $include = $text.IndexOf("#include <$header>", [StringComparison]::Ordinal)
-        if ($include -lt 0 -or $include -gt $firstImport) {
-            throw "Textual STL header <$header> must precede module imports: $Path"
+    foreach ($include in [regex]::Matches($text, '(?m)^#include <([^>]+)>\r?$')) {
+        if ($include.Groups[1].Value -notin @('windows.h', 'unknwn.h', 'winrt/base_macros.h')) {
+            throw "Unexpected angle-bracket include $($include.Value.Trim()) in module-mode output: $Path"
+        }
+        if ($include.Index -gt $stdImport.Index) {
+            throw "Native and macro headers must precede import std: $Path"
         }
     }
     foreach ($required in $RequiredImports) {
@@ -271,34 +266,40 @@ Assert-OrdinaryGeneratedConsumer (Get-OneGeneratedFile $simpleGeneratedRoot 'App
     'winrt_base',
     'Simple.Application_Xaml.App',
     'Simple.Application_Xaml.TypeInfo'
-) @('type_traits')
+)
 Assert-OrdinaryGeneratedConsumer (Get-OneGeneratedFile $simpleGeneratedRoot 'MainPage.xaml.g.cpp').FullName @(
     'winrt_base',
     'Simple.Application_Xaml.MainPage',
     'Simple.Application_Xaml.BindingInfo',
     'winrt.Simple.Models',
     'winrt.Simple.Targets'
-) @('cstdint', 'memory', 'type_traits', 'utility')
+)
 Assert-OrdinaryGeneratedConsumer (Get-OneGeneratedFile $simpleGeneratedRoot 'EmptyPage.xaml.g.cpp').FullName @(
     'winrt_base',
     'Simple.Application_Xaml.EmptyPage'
-) @('cstdint', 'memory', 'type_traits', 'utility')
+)
 Assert-OrdinaryGeneratedConsumer (Get-OneGeneratedFile $simpleGeneratedRoot 'XamlBindingInfo.xaml.g.cpp').FullName @(
     'winrt_base',
     'Simple.Application_Xaml.BindingInfo'
-) @('cstdint', 'memory', 'utility')
+)
 # C++/WinRT module-first builds emit TypeInfo through the dedicated
 # XamlTypeInfo.Impl.g.cpp and XamlTypeInfo.g.cpp consumers asserted below.
 Assert-OrdinaryGeneratedConsumer (Get-OneGeneratedFile $simpleGeneratedRoot 'XamlTypeInfo.Impl.g.cpp').FullName @(
     'winrt_base',
     'Simple.Application_Xaml.TypeInfo'
-) @('cstdint', 'memory', 'mutex', 'regex', 'stdexcept', 'string')
-Assert-OrdinaryGeneratedConsumer (Get-OneGeneratedFile $simpleGeneratedRoot 'XamlTypeInfo.g.cpp').FullName @(
+)
+$typeInfoSource = Get-OneGeneratedFile $simpleGeneratedRoot 'XamlTypeInfo.g.cpp'
+Assert-OrdinaryGeneratedConsumer $typeInfoSource.FullName @(
     'winrt_base',
     'Simple.Application_Xaml',
     'Simple.Application_Xaml.BindingInfo',
     'Simple.Application_Xaml.TypeInfo'
-) @('algorithm', 'cstddef', 'cstdint', 'functional', 'map', 'memory', 'mutex', 'regex', 'string', 'type_traits', 'utility', 'vector')
+)
+
+Assert-OrdinaryGeneratedConsumer (Join-Path $typeInfoSource.DirectoryName 'XamlMetaDataProvider.cpp') @(
+    'winrt_base',
+    'Simple.Application_Xaml.TypeInfo'
+)
 
 $emptyIdentity = 'Simple.Application_Xaml.EmptyPage'
 $emptySource = Get-OneGeneratedFile $simpleGeneratedRoot 'EmptyPage.xaml.g.ixx'

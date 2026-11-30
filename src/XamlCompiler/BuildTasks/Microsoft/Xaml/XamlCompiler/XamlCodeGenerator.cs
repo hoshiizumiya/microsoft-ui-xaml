@@ -126,14 +126,9 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                     importedModules.Add(CppWinRTProjectionDependency.GetTypeInfoModuleName(_projectInfo.RootNamespace));
                 }
 
-                string[] textualHeaders = codeInfo.IsApplication
-                    ? new[] { "type_traits" }
-                    : new[] { "cstdint", "memory", "type_traits", "utility" };
                 string preamble = CppWinRTProjectionDependency.WriteImplementationUnitPreamble(
-                    moduleName,
                     model.NeededCppWinRTProjectionNamespaces,
-                    importedModules,
-                    textualHeaders);
+                    importedModules);
                 string localHeaders = String.Join(
                     Environment.NewLine,
                     model.NeededLocalXamlHeaderFiles.Select(header => "#include \"" + header + "\""));
@@ -194,10 +189,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                             ? KeepFrom(libraryProvider, "namespace winrt::")
                             : libraryProvider;
                         string preamble = CppWinRTProjectionDependency.WriteImplementationUnitPreamble(
-                            moduleName,
                             projectionNamespaces,
-                            new[] { moduleName },
-                            textualHeaders: null);
+                            new[] { moduleName });
                         retList.Add(new FileNameAndContentPair("XamlLibMetadataProvider.g.cpp", CppWinRTProjectionDependency.NormalizeGeneratedSource(preamble + "\n" + body)));
                     }
 
@@ -206,10 +199,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                     {
                         implementation = KeepFrom(implementation, "namespace winrt::");
                         string preamble = CppWinRTProjectionDependency.WriteImplementationUnitPreamble(
-                            moduleName,
                             projectionNamespaces,
-                            new[] { moduleName },
-                            textualHeaders: new[] { "cstdint", "memory", "mutex", "regex", "stdexcept", "string" });
+                            new[] { moduleName });
                         retList.Add(new FileNameAndContentPair("XamlTypeInfo.Impl.g.cpp", CppWinRTProjectionDependency.NormalizeGeneratedSource(preamble + "\n" + implementation)));
                     }
                     return retList;
@@ -222,29 +213,22 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                     CppWinRTProjectionDependency.GetBindingInfoModuleName(_projectInfo.RootNamespace),
                     CppWinRTProjectionDependency.GetXamlPrimaryModuleName(_projectInfo.RootNamespace),
                 };
-                IEnumerable<string> additionalTypeInfoHeaders = _projectInfo.AdditionalXamlTypeInfoIncludes?.Select(include => include.ItemSpec);
                 string typeInfoPreamble = CppWinRTProjectionDependency.WriteImplementationUnitPreamble(
-                    moduleName,
                     implementationProjectionNamespaces,
-                    importedModules,
-                    textualHeaders: new[]
-                    {
-                        "algorithm", "cstddef", "cstdint", "functional", "map", "memory",
-                        "mutex", "regex", "string", "type_traits", "utility", "vector",
-                    },
-                    textualLocalHeaders: additionalTypeInfoHeaders);
+                    importedModules);
                 // CppWinRT emits this ordinary source wrapper for the metadata provider IDL.
                 // Replace its legacy XamlMetaDataProvider.h include with an explicit TypeInfo
                 // module import, then compile the generated producer scaffold in the same TU.
                 string metadataProviderPreamble = CppWinRTProjectionDependency.WriteImplementationUnitPreamble(
-                    moduleName,
                     projectionNamespaces,
                     new[] { moduleName });
                 retList.Add(new FileNameAndContentPair(
                     "XamlMetaDataProvider.cpp",
                     CppWinRTProjectionDependency.NormalizeGeneratedSource(metadataProviderPreamble + "\n#include \"XamlMetaDataProvider.g.cpp\"\n")));
 
-                var localTypeInfoHeaders = new List<string>();
+                var localTypeInfoHeaders = _projectInfo.AdditionalXamlTypeInfoIncludes?.Select(include => include.ItemSpec)
+                    .Where(header => !String.IsNullOrWhiteSpace(header))
+                    .OrderBy(header => header, StringComparer.Ordinal).ToList() ?? new List<string>();
                 if (!_projectInfo.GenerateIncrementalTypeInfo && _projectInfo.ClassToHeaderFileMap != null)
                 {
                     localTypeInfoHeaders.AddRange(_projectInfo.ClassToHeaderFileMap.Values);
@@ -331,10 +315,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
 
                 code = KeepFrom(code, "namespace winrt::");
                 string preamble = CppWinRTProjectionDependency.WriteImplementationUnitPreamble(
-                    moduleName,
                     CppWinRTProjectionDependency.BindingSupportNamespaces,
-                    new[] { moduleName },
-                    textualHeaders: new[] { "cstdint", "memory", "utility" });
+                    new[] { moduleName });
                 return new List<FileNameAndContentPair>
                 {
                     new FileNameAndContentPair("XamlBindingInfo.xaml.g.cpp", CppWinRTProjectionDependency.NormalizeGeneratedSource(preamble + "\n" + code))
