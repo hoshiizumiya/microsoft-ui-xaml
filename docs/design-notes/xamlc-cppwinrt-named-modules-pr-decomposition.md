@@ -8,7 +8,7 @@ Only fork Actions orchestration is excluded: `pr-build.yml` and `build-pr.ps1` m
 
 ## Architecture and baseline reconciliation
 
-Each active XAML class owns an independent declaration module. `Application_Xaml.g.ixx` is a pure re-export aggregator. BindingInfo and TypeInfo have separate interfaces. Generated implementations remain ordinary `.cpp` translation units, with textual system/STL headers before imports and no `import std`. C++/WinRT owns the projection modules and producer scaffolding. T4 templates remain paired with their checked-in generated companions.
+Each active XAML class owns an independent declaration module. `Application_Xaml.g.ixx` is a pure re-export aggregator. BindingInfo and TypeInfo have separate interfaces. Generated implementations are ordinary `.cpp` translation units that import `std` before their WinRT and XamlC dependencies. C++/WinRT owns the projection modules and producer scaffolding. T4 templates remain paired with their checked-in generated companions.
 
 Upstream compiler changes and tests are retained. In particular, the ControlTemplate/x:Load inputs and binding-listener expectations are carried into both checked and free expectation paths. The checked C++ expectations retain this feature's `std::int32_t` and `std::int64_t` spelling.
 

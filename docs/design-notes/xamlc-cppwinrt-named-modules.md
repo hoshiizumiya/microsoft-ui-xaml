@@ -195,12 +195,11 @@ There is no blanket C++ rule requiring every `import` to precede every `#include
 such a file. The order follows the declarations that each header needs:
 
 ```cpp
-// Native declarations and any textual STL dependencies come first.
+// Windows SDK declarations come first.
 #include <windows.h>
-#include <memory>
 #define WINRT_IMPORT_MODULE
 
-// Make the base/template declarations available before defining the derived class.
+import std;
 import winrt_base;
 import winrt.Windows.Foundation;
 import winrt.Microsoft.UI.Xaml;
@@ -228,73 +227,25 @@ headers belong after `module;` in the global module fragment (the region before
 
 ## Ordinary generated implementation translation units
 
-XamlC Pass2, BindingInfo implementation, and TypeInfo implementation are **ordinary translation units**, not named-module implementation units.
-
-They therefore do not emit:
-
-```cpp
-module;
-module MyApp.Application_Xaml;
-```
-
-and they do not import the standard-library module.
-
-Instead the generated TU establishes textual native/STL ownership first:
+XamlC emits Pass2, BindingInfo, and TypeInfo implementations as ordinary translation units. They include Windows SDK and C++/WinRT macro headers before importing `std` and their WinRT and XamlC dependencies.
 
 ```cpp
 #include <windows.h>
 #include <unknwn.h>
-#include <algorithm>
-#include <memory>
-#include <string>
-#include <unordered_map>
-#include <vector>
-// other STL headers used by generated/local code
+#include <winrt/base_macros.h>
+#undef GetCurrentTime
 
 #define WINRT_IMPORT_MODULE
+import std;
 import winrt_base;
 import winrt.Windows.Foundation;
 import winrt.Microsoft.UI.Xaml;
 import MyApp.Application_Xaml.MainWindow;
+
+#include "MainWindow.xaml.h"
 ```
 
-This follows the C++/WinRT 3.x implementation pattern. It avoids the MSVC ownership conflict caused by:
-
-```cpp
-import std;
-#include <list>
-#include <unordered_map>
-```
-
-`WINRT_IMPORT_MODULE` allows ordinary C++/WinRT producer headers included after the imports to suppress duplicate textual WinRT projection declarations.
-
-`import std;` remains valid in generated `.ixx` module interfaces, where the interface itself owns that module dependency and does not subsequently textually include STL headers.
-
-### Why ordinary generated sources retain STL includes
-
-`import std;` can supply standard C++ names such as `std::vector`, `std::map` and
-`std::shared_ptr`; it does not replace native Windows headers, C++/WinRT macro
-headers, standard-library macros, or arbitrary user implementation headers.
-Microsoft documents these limits in [the standard-library module tutorial](https://learn.microsoft.com/en-us/cpp/cpp/tutorial-import-stl-named-module?view=msvc-170).
-
-The C++ standard does not generally prohibit combining standard-library modules
-and headers. However, the MSVC native consumer validation for this branch has
-already exposed declaration/redefinition failures when `import std` is followed
-by textual STL includes reached through authored/producer headers. Those headers
-can change independently of XamlC, so replacing the generated implementation
-preamble with `import std` would require validating their complete include closure
-(every header reached transitively), not only the visible generated `.cpp`.
-`WINRT_IMPORT_MODULE` suppresses WinRT projection includes; it cannot suppress
-unrelated `<vector>`, `<list>`, third-party headers or their macros.
-
-For that reason, ordinary generated implementation sources establish their
-required textual STL declarations before WinRT/XamlC imports. Header sets remain
-specific to the generated source kind: for example a page implementation needs
-`cstdint`, `memory`, `type_traits` and `utility`, while TypeInfo also needs the
-lookup containers, locks and algorithms used by its metadata implementation.
-The declaration interfaces already use `import std`, and do not embed the
-inactive legacy-header preamble. A future all-module implementation option needs
-separate compiler/include-closure acceptance evidence; it is not a formatting change.
+`WINRT_IMPORT_MODULE` makes the C++/WinRT projection headers reached through the producer scaffold inert. Authored and third-party headers reached after the imports must also avoid C++ STL includes. MSVC can report redeclarations if a header includes the STL after `import std;`. Standard-library macros still require an appropriate textual header. [Microsoft's standard library module tutorial](https://learn.microsoft.com/en-us/cpp/cpp/tutorial-import-stl-named-module?view=msvc-170#standard-library-named-module-considerations).
 
 ## Generated native file layout
 
@@ -330,7 +281,7 @@ import MyApp.Application_Xaml.TypeInfo;
 
 and import the semantic `winrt.*` projection dependencies discovered by XamlC.
 
-Local authored implementation headers are included only after the generated TU has established textual STL ownership and imported the named WinRT/XamlC modules. `WINRT_IMPORT_MODULE` keeps their normal C++/WinRT header chain compatible with those imports.
+Local authored implementation headers are included after the generated translation unit imports `std` and its WinRT and XamlC modules. `WINRT_IMPORT_MODULE` keeps their normal C++/WinRT header chain compatible with those imports.
 
 ## Semantic projection dependencies
 
@@ -456,7 +407,7 @@ The PR validates the design at several levels:
 7. Incremental add/remove/rename and header/module mode switching.
 8. The normal six product configurations (`x86/x64/arm64`, free/chk) remain real builds and are not skipped to make module CI green.
 
-The focused tests explicitly reject ordinary generated `.cpp` files that contain `module;` or `import std;`, reject a public Support module, and require direct per-class imports rather than relying on BMI search paths as implicit declaration visibility.
+The focused tests require `import std;` as the first import in ordinary generated `.cpp` files, check their textual includes, and verify direct per-class imports. They also reject module declarations in those implementation files and a public Support module.
 
 ## Migration from the old `/FI` workaround
 
