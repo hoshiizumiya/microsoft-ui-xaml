@@ -34,6 +34,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
 #pragma once
 #ifndef XAML_IMPL_MODULE
 #include <unknwn.h>
+// Undefine GetCurrentTime macro to prevent
+// conflict with Storyboard::GetCurrentTime
 #undef GetCurrentTime
 #include <functional>
 #include <map>

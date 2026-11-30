@@ -254,6 +254,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
             text.AppendLine("module;");
             text.AppendLine("#include <unknwn.h>");
             text.AppendLine("#include <winrt/base_macros.h>");
+            text.AppendLine("// Undefine GetCurrentTime macro to prevent");
+            text.AppendLine("// conflict with Storyboard::GetCurrentTime");
             text.AppendLine("#undef GetCurrentTime");
             text.AppendLine();
             text.AppendLine($"export module {moduleName};");
@@ -306,6 +308,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
             text.AppendLine("#include <windows.h>");
             text.AppendLine("#include <unknwn.h>");
             text.AppendLine("#include <winrt/base_macros.h>");
+            text.AppendLine("// Undefine GetCurrentTime macro to prevent");
+            text.AppendLine("// conflict with Storyboard::GetCurrentTime");
             text.AppendLine("#undef GetCurrentTime");
             text.AppendLine();
             text.AppendLine("#ifndef WINRT_IMPORT_MODULE");
