@@ -31,11 +31,9 @@ XamlC shared declarations
 
 XamlC Pass 2
   -> ordinary generated .cpp translation units
-       textual STL/system headers first
+       Windows SDK and C++/WinRT macro headers
        WINRT_IMPORT_MODULE
-       import winrt_base / winrt.* / XamlC modules
-       no `module;`
-       no `import std;`
+       import std / winrt_base / winrt.* / XamlC modules
 ```
 
 There is deliberately no public `Application_Xaml.Support` module.
@@ -92,37 +90,24 @@ The root contains only `export import` declarations for the independent per-clas
 
 `XamlBindingInfo` and `XamlTypeInfo` are implementation-facing generated modules. They are imported explicitly by generated implementation translation units and are not re-exported from the public root.
 
-## Why ordinary generated `.cpp` files do not import `std`
+## How generated implementations use `std`
 
-C++/WinRT 3.x implementation sources are ordinary translation units, not named-module implementation units. XamlC follows that model.
-
-A generated implementation source establishes all STL/system textual ownership before its first module import:
+XamlC emits ordinary C++ translation units for the implementations. Each one imports the standard library module built by MSVC through `BuildStlModules`.
 
 ```cpp
 #include <windows.h>
 #include <unknwn.h>
-#include <algorithm>
-#include <memory>
-#include <string>
-#include <unordered_map>
-#include <vector>
-// ...
+#include <winrt/base_macros.h>
+#undef GetCurrentTime
 
 #define WINRT_IMPORT_MODULE
+import std;
 import winrt_base;
 import winrt.Windows.Foundation;
 import XamlCppWinRTModulesSample.Application_Xaml.MainWindow;
 ```
 
-This avoids the invalid ownership pattern that caused MSVC STL redefinition failures:
-
-```cpp
-import std;
-#include <list>
-#include <unordered_map>
-```
-
-`import std;` remains appropriate inside the generated `.ixx` module interfaces, where the standard library is owned by the module interface rather than mixed with later textual STL includes.
+Authored XAML headers included after these imports can use standard-library names directly. Keep textual C++ STL headers out of their module-mode include chain, since MSVC diagnoses duplicate declarations when those headers follow `import std;`.
 
 ## x:Bind dependency closure
 
