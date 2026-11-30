@@ -30,13 +30,9 @@ The root module is formed from the project `RootNamespace`; an empty root uses `
 
 ## Ordinary implementation translation units
 
-Generated Pass2, BindingInfo, and TypeInfo implementation sources remain ordinary `.cpp` translation units. They do not contain `module;`, `export module`, or `import std;`. Before their first named import, XamlC emits the textual system and STL headers required by that source. The generated preamble then enables the C++/WinRT `WINRT_IMPORT_MODULE` convention and imports `winrt_base`, the required `winrt.<Namespace>` projection modules, and the required XamlC modules.
+Generated Pass2, BindingInfo, and TypeInfo implementations are ordinary `.cpp` translation units. XamlC includes Windows SDK and C++/WinRT macro headers, defines `WINRT_IMPORT_MODULE`, and emits `import std;` before the WinRT projection and XamlC imports. The standard-library interface is built by MSVC through `BuildStlModules`.
 
-This ordering gives each translation unit one owner for its standard-library headers. In particular, generated ordinary sources do not import `std` and then textually include STL headers.
-
-The `import std;` preamble is used in actual `.ixx` module interfaces, where the module interface owns that dependency. The generated `.cpp` implementation sources follow the ordinary C++/WinRT 3.x implementation model.
-
-Generated consumers that also need handwritten class declarations include those local headers after their imports. Authored implementation files follow the same C++/WinRT pattern: establish required textual headers first, import the relevant projection and XamlC modules, then include the authored header that includes the ordinary C++/WinRT producer header. The root aggregator is useful when a consumer needs all generated XAML declarations.
+Local authored and additional TypeInfo headers are included after these imports. Build their module-mode branches without textual C++ standard-library headers, including those pulled in by third-party headers. Keep Windows SDK and other required macro headers as includes. A header shared with header-mode builds can guard the two paths with `WINRT_IMPORT_MODULE`.
 
 `XAML_IMPL_MODULE` scopes XamlC's declaration-producing code in the generated interface. `WINRT_IMPORT_MODULE` is the C++/WinRT producer-header convention used by module-aware consumers. Neither is a project-global build setting, and consumers do not need an XamlC producer/consumer macro.
 

@@ -298,41 +298,20 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
         }
 
         public static string WriteImplementationUnitPreamble(
-            string moduleName,
             IEnumerable<string> projectionNamespaces,
-            IEnumerable<string> importedModules = null,
-            IEnumerable<string> textualHeaders = null,
-            IEnumerable<string> textualLocalHeaders = null)
+            IEnumerable<string> importedModules)
         {
             var text = new StringBuilder();
             text.AppendLine(GeneratedFileHeader);
             text.AppendLine("#include <windows.h>");
             text.AppendLine("#include <unknwn.h>");
             text.AppendLine("#include <winrt/base_macros.h>");
-            if (textualHeaders != null)
-            {
-                foreach (var header in textualHeaders.Where(name => !String.IsNullOrWhiteSpace(name)).Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal))
-                {
-                    text.AppendLine($"#include <{header}>");
-                }
-            }
             text.AppendLine("#undef GetCurrentTime");
             text.AppendLine();
-            // IDL implementation headers may include C++/WinRT producer scaffolding.
-            // Include them before importing the corresponding projection modules.
-            if (textualLocalHeaders != null)
-            {
-                foreach (var header in textualLocalHeaders.Where(name => !String.IsNullOrWhiteSpace(name)).Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal))
-                {
-                    text.AppendLine($"#include \"{header}\"");
-                }
-            }
-            // C++/WinRT 3.x implementation mode uses an ordinary translation unit.
-            // The standard library is owned textually here, before any imports; only
-            // C++/WinRT and XamlC named modules are imported below.
             text.AppendLine("#ifndef WINRT_IMPORT_MODULE");
             text.AppendLine("#define WINRT_IMPORT_MODULE");
             text.AppendLine("#endif");
+            text.AppendLine("import std;");
             text.AppendLine("import winrt_base;");
 
             if (importedModules != null)
