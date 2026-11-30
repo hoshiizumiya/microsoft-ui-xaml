@@ -9,6 +9,8 @@
 #pragma once
 #ifndef XAML_IMPL_MODULE
 #include <unknwn.h>
+// Undefine GetCurrentTime macro to prevent
+// conflict with Storyboard::GetCurrentTime
 #undef GetCurrentTime
 #include <cstdint>
 #if __has_include(<winrt/BindTestbedModel.h>)
