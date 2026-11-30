@@ -109,8 +109,15 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
   } 
             this.Write("    ");
             this.Write(this.ToStringHelper.ToStringWithCulture(Projection(KnownNamespaces.Xaml)));
-            this.Write("::Application::Start(\r\n        [](auto&&)\r\n        {\r\n#ifdef DISABLE_XAML_GENERAT" +
-                    "ED_MAIN\r\n            if constexpr (has_parameterless_ctor_v<");
+            this.Write(@"::Application::Start(
+        [](auto&&)
+        {
+#ifdef DISABLE_XAML_GENERATED_MAIN
+            // The App is constructed here only when it has an accessible parameterless
+            // constructor. This lets an application that defines DISABLE_XAML_GENERATED_MAIN
+            // supply its own entry point and omit a parameterless App constructor without
+            // breaking this generated helper.
+            if constexpr (has_parameterless_ctor_v<");
             this.Write(this.ToStringHelper.ToStringWithCulture(Projection($"{Model.CodeInfo.ClassName.Namespace}.implementation.{Model.CodeInfo.ClassName.ShortName}")));
             this.Write(">)\r\n            {\r\n                ::winrt::make<");
             this.Write(this.ToStringHelper.ToStringWithCulture(Projection($"{Model.CodeInfo.ClassName.Namespace}.implementation.{Model.CodeInfo.ClassName.ShortName}")));

@@ -81,6 +81,10 @@ int __stdcall wXamlGeneratedMain()
         [](auto&&)
         {
 #ifdef DISABLE_XAML_GENERATED_MAIN
+            // The App is constructed here only when it has an accessible parameterless
+            // constructor. This lets an application that defines DISABLE_XAML_GENERATED_MAIN
+            // supply its own entry point and omit a parameterless App constructor without
+            // breaking this generated helper.
             if constexpr (has_parameterless_ctor_v<::winrt::NonStandardCppWinRT::implementation::App>)
             {
                 ::winrt::make<::winrt::NonStandardCppWinRT::implementation::App>();
