@@ -23,20 +23,22 @@ $config = Join-Path $testRoot 'nuget.validation.config'
 $common = @('/restore', '/m:2', '/ds:false', '/p:Platform=x64', '/p:VisualStudioVersion=18.0', '/p:PlatformToolset=v145', '/p:WindowsTargetPlatformVersion=10.0.26100.0', '/p:WindowsPackageType=None', "/p:RestoreConfigFile=$config", "/p:RestorePackagesPath=$testRoot\packages", '/v:minimal')
 $binlog = Join-Path $repoRoot 'BuildOutput\binlogs'
 
-function Assert-AuthoredModuleConsumer([string]$RelativePath, [string[]]$RequiredImports, [string]$LastRequiredTextualHeader = $null) {
+function Assert-AuthoredModuleConsumer([string]$RelativePath, [string[]]$RequiredImports) {
     $path = Join-Path $testRoot $RelativePath
     $text = Get-Content $path -Raw
     if ($text -match '(?m)^module;$' -or $text -match '(?m)^module\s+[^;]+;') {
         throw "Authored consumer became a module unit: $RelativePath"
     }
-    if ($text.Contains('import std;')) { throw "Authored consumer imports std: $RelativePath" }
     if (-not $text.Contains('#define WINRT_IMPORT_MODULE')) { throw "Authored consumer does not enable C++/WinRT module consumption: $RelativePath" }
     $firstImport = $text.IndexOf('import ', [StringComparison]::Ordinal)
     if ($firstImport -lt 0) { throw "Authored consumer has no module imports: $RelativePath" }
-    if ($LastRequiredTextualHeader) {
-        $lastHeader = $text.IndexOf($LastRequiredTextualHeader, [StringComparison]::Ordinal)
-        if ($lastHeader -lt 0 -or $lastHeader -gt $firstImport) {
-            throw "Authored consumer does not establish its STL dependencies before imports: $RelativePath"
+    if ('std' -in $RequiredImports) {
+        if (-not $text.Substring($firstImport).StartsWith('import std;', [StringComparison]::Ordinal)) {
+            throw "Authored consumer must import std before other modules: $RelativePath"
+        }
+        $moduleText = $text -replace '(?ms)^#else\r?\n.*?(?=^#endif)', ''
+        if ($moduleText -match '(?m)^#include <(?!windows\.h>)[^>]+>') {
+            throw "Authored consumer has a textual standard-library include in module mode: $RelativePath"
         }
     }
     foreach ($required in $RequiredImports) {
@@ -54,8 +56,8 @@ foreach ($mode in @('Module', 'Header')) {
 
         if ($mode -eq 'Module') {
             Assert-AuthoredModuleConsumer 'App.xaml.cpp' @('winrt_base', 'NuGetModules.Application_Xaml.App', 'NuGetModules.Application_Xaml.MainPage')
-            Assert-AuthoredModuleConsumer 'MainPage.xaml.cpp' @('winrt_base', 'NuGetModules.Application_Xaml.MainPage') '#include <cstdint>'
-            Assert-AuthoredModuleConsumer 'EmptyPage.xaml.cpp' @('winrt_base', 'NuGetModules.Application_Xaml.EmptyPage') '#include <cstdint>'
+            Assert-AuthoredModuleConsumer 'MainPage.xaml.cpp' @('std', 'winrt_base', 'NuGetModules.Application_Xaml.MainPage')
+            Assert-AuthoredModuleConsumer 'EmptyPage.xaml.cpp' @('std', 'winrt_base', 'NuGetModules.Application_Xaml.EmptyPage')
             Assert-AuthoredModuleConsumer 'RootConsumer.cpp' @('winrt_base', 'NuGetModules.Application_Xaml')
 
             $root = @(Get-ChildItem $testRoot -Filter 'Application_Xaml.g.ixx' -Recurse -File)
@@ -92,9 +94,10 @@ foreach ($mode in @('Module', 'Header')) {
             if (-not $Pass1Only) {
                 foreach ($generated in @(Get-ChildItem $testRoot -Filter '*.xaml.g.cpp' -Recurse -File) + @(Get-ChildItem $testRoot -Filter 'XamlTypeInfo*.g.cpp' -Recurse -File)) {
                     $text = Get-Content $generated.FullName -Raw
-                    if ($text -match '(?m)^\s*(?:export\s+)?module(?:\s+[^;]+)?\s*;' -or
-                        $text.Contains('import std;')) {
-                        throw "NuGet consumer generated ordinary TU has module/STL ownership regression: $($generated.FullName)"
+                    if ($text -match '(?m)^(?:export\s+)?module(?:\s+[^;\r\n]+)?;' -or
+                        [regex]::Match($text, '(?m)^import\s+[^;]+;').Value -ne 'import std;' -or
+                        $text -match '(?m)^#include <(?!(?:windows\.h|unknwn\.h|winrt/base_macros\.h)>)[^>]+>') {
+                        throw "NuGet consumer generated ordinary TU must import std and include only native or macro headers: $($generated.FullName)"
                     }
                     if ($generated.Name -eq 'XamlTypeInfo.g.cpp' -and -not $text.Contains('import winrt.Microsoft.UI.Xaml.XamlTypeInfo;')) {
                         throw 'NuGet consumer TypeInfo TU is missing the projection import for its external metadata provider.'
