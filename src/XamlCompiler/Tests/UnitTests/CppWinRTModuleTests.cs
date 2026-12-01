@@ -195,28 +195,19 @@ namespace UnitTests
             Assert.IsFalse(removed.Contains("SecondPage"));
         }
 
-        private static void AssertImplementationTextualHeaders(string source, params string[] expectedHeaders)
+        private static void AssertImplementationImportsStandardLibrary(string source)
         {
-            var actualHeaders = Regex.Matches(source, @"(?m)^#include <([^>]+)>\r?$")
-                .Cast<Match>()
-                .Select(match => match.Groups[1].Value)
-                .Where(header => header != "windows.h" && header != "unknwn.h" && header != "winrt/base_macros.h")
-                .ToArray();
-            var orderedExpectedHeaders = expectedHeaders.OrderBy(header => header, StringComparer.Ordinal).ToArray();
-            CollectionAssert.AreEqual(
-                orderedExpectedHeaders,
-                actualHeaders,
-                "Expected textual STL headers [" + String.Join(", ", orderedExpectedHeaders) + "] but found [" + String.Join(", ", actualHeaders) + "].");
-
-            int firstImport = source.IndexOf("import ", StringComparison.Ordinal);
-            Assert.IsTrue(firstImport >= 0);
-            foreach (string header in expectedHeaders)
+            Assert.IsFalse(Regex.IsMatch(source, @"(?m)^(?:export\s+)?module(?:\s+[^;\r\n]+)?;"),
+                "Generated implementation files are ordinary translation units.");
+            var firstImport = Regex.Match(source, @"(?m)^import\s+[^;]+;");
+            Assert.AreEqual("import std;", firstImport.Value);
+            foreach (Match include in Regex.Matches(source, @"(?m)^#include <([^>]+)>\r?$"))
             {
-                int include = source.IndexOf("#include <" + header + ">", StringComparison.Ordinal);
-                Assert.IsTrue(include >= 0 && include < firstImport, "STL header must precede module imports: " + header);
+                string header = include.Groups[1].Value;
+                Assert.IsTrue(header == "windows.h" || header == "unknwn.h" || header == "winrt/base_macros.h",
+                    "Unexpected textual header in module mode: " + header);
+                Assert.IsTrue(include.Index < firstImport.Index, "Native and macro headers must precede import std: " + header);
             }
-            Assert.IsFalse(source.Contains("import std;"));
-            Assert.IsFalse(Regex.IsMatch(source, @"(?m)^module(;|\s+[^;]+;)"));
         }
 
         private static List<FileNameAndContentPair> GeneratePage(bool buildModules, bool app = false, bool isPass1 = true, bool includeBinding = false)
@@ -297,11 +288,13 @@ namespace UnitTests
         }
 
         [TestMethod]
-        public void GeneratedImplementationUnits_UseOnlyTheirTextualStlDependencies()
+        public void GeneratedImplementationUnits_ImportTheStandardLibrary()
         {
-            var page = GeneratePage(true, isPass1: false).Single().Contents;
-            AssertImplementationTextualHeaders(page, "cstdint", "memory", "type_traits", "utility");
-
+            foreach (bool app in new[] { false, true })
+            {
+                var source = GeneratePage(true, app: app, isPass1: false).Single().Contents;
+                AssertImplementationImportsStandardLibrary(source);
+            }
         }
 
         private static void AssertGeneratedModuleFileLayout(string source, bool declarationModule)
@@ -403,17 +396,13 @@ namespace UnitTests
             int rootImport = moduleText.IndexOf("import Test.Application_Xaml;", StringComparison.Ordinal);
             Assert.IsTrue(firstImport >= 0);
             Assert.IsTrue(rootImport >= 0);
-            AssertImplementationTextualHeaders(
-                moduleText,
-                "algorithm", "cstddef", "cstdint", "functional", "map", "memory",
-                "mutex", "regex", "string", "type_traits", "utility", "vector");
+            AssertImplementationImportsStandardLibrary(moduleText);
             StringAssert.Contains(moduleText, "import Test.Application_Xaml.TypeInfo;");
             StringAssert.Contains(moduleText, "import Test.Application_Xaml.BindingInfo;");
             StringAssert.Contains(moduleText, "import winrt.ProjectionDependencyFixtures.Providers;");
             StringAssert.Contains(moduleText, "import winrt_base;");
             StringAssert.Contains(moduleText, "#define WINRT_IMPORT_MODULE");
             Assert.IsFalse(moduleText.Contains("Application_Xaml.Support"));
-            Assert.IsFalse(moduleText.Contains("import std;"));
             Assert.IsFalse(moduleText.Contains("\nmodule;"));
             Assert.IsFalse(moduleText.Contains("module Test.Application_Xaml.TypeInfo;"));
             Assert.IsFalse(moduleText.Contains("XAML_USE_MODULE"));
@@ -431,6 +420,7 @@ namespace UnitTests
                 foreach (var source in helper.GenerateTypeInfo(pass1, schema, project, new ClassName("Test.App"), CodeGenLanguage.CppWinRT).Where(file => file.FileName.EndsWith(".cpp", StringComparison.Ordinal)))
                 {
                     Assert.IsFalse(source.Contents.Contains("pch.h"));
+                    AssertImplementationImportsStandardLibrary(source.Contents);
                 }
             }
             project.BuildXamlModules = false;
