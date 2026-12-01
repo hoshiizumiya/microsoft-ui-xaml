@@ -127,8 +127,10 @@ foreach ($pathMode in @('Absolute', 'DefaultRelative')) {
                 if ($text.Contains('#pragma once') -or $text.Contains('#ifndef XAML_IMPL_MODULE')) {
                     throw "Sample declaration module embeds a legacy header preamble: $($generated.FullName)"
                 }
-            } elseif ($text -match '(?m)^module;\r?$' -or $text.Contains('import std;')) {
-                throw "Sample generated ordinary TU has module/STL ownership regression: $($generated.FullName)"
+            } elseif ($text -match '(?m)^(?:export\s+)?module(?:\s+[^;\r\n]+)?;' -or
+                      [regex]::Match($text, '(?m)^import\s+[^;]+;').Value -ne 'import std;' -or
+                      $text -match '(?m)^#include <(?!(?:windows\.h|unknwn\.h|winrt/base_macros\.h)>)[^>]+>') {
+                throw "Sample generated ordinary TU must import std and include only native or macro headers: $($generated.FullName)"
             }
         }
 
