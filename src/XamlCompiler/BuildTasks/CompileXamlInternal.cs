@@ -177,6 +177,11 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
         public bool EnableBindingDiagnostics { get; private set; }
         public bool BuildXamlModules { get; private set; }
 
+        private string CppWinRTApplicationImplementationModule =>
+            BuildXamlModules && Language.Name == ProgrammingLanguage.CppWinRT
+                ? XamlApplications?.FirstOrDefault()?.MSBuild_XamlImplementationModule?.Trim() ?? String.Empty
+                : String.Empty;
+
         // Controls whether or not usage of features (platform API, x:Bind functionality,
         // conditional XAML, etc.) should be validated against TargetPlatformMinVersion
         public bool IgnoreSpecifiedTargetPlatformMinVersion { get; set; }
@@ -1096,7 +1101,16 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             bool didFeatureCtrlFlagsChange = DidFeatureControlFlagsChange();
             bool didCodeGenerationCtrlFlagsChange = DidCodeGenerationControlFlagsChange();
             bool didXamlOptionalChangesChange = DidXamlOptionalChangesChange();
-            if (didXamlOptionalChangesChange)
+            // The authored module is only consumed by Pass 2. Keep its last value until that pass runs.
+            string applicationImplementationModule = CppWinRTApplicationImplementationModule;
+            bool didApplicationImplementationModuleChange = !IsPass1 && !String.Equals(
+                SaveState.CppWinRTApplicationImplementationModule ?? String.Empty,
+                applicationImplementationModule, StringComparison.Ordinal);
+            if (didApplicationImplementationModuleChange)
+            {
+                SaveState.CppWinRTApplicationImplementationModule = applicationImplementationModule;
+            }
+            if (didXamlOptionalChangesChange || didApplicationImplementationModuleChange)
             {
                 SourceFileManager.MarkApplicationFilesDirty();
             }
@@ -1104,7 +1118,9 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             // During Pass 2, we can skip most type info collection if type info reflection is enabled since we don't need our type tables.
             bool skipPass2TypeInfo = EnableTypeInfoReflection;
 
-            if ((xamlTypeInfoNeeded == false) && (didAssembliesChange == false) && (didFeatureCtrlFlagsChange == false) && (didCodeGenerationCtrlFlagsChange == false) && (didXamlOptionalChangesChange == false) && (didProjectXamlItemsChange == false))
+            if (!xamlTypeInfoNeeded && !didAssembliesChange && !didFeatureCtrlFlagsChange &&
+                !didCodeGenerationCtrlFlagsChange && !didXamlOptionalChangesChange && !didProjectXamlItemsChange &&
+                !didApplicationImplementationModuleChange)
             {
                 bool haveGeneratedPass2CodeFiles = ShortcutBackupRestoreGeneratedPass2Files_WhenNothingExternalHasChanged();
                 bool xamlFilesChanged = DidXAMLFilesChange();
@@ -2283,6 +2299,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
 
             projectInfo.IsCLSCompliant = _localAssembly != null && _localAssembly.IsClsCompliant();
             projectInfo.ClassToHeaderFileMap = GetClassToHeaderFileMap(); // Populated only for C++ pass 2, otherwise empty.
+            projectInfo.CppWinRTApplicationImplementationModule = CppWinRTApplicationImplementationModule;
             projectInfo.AdditionalXamlTypeInfoIncludes = GetAdditionalXamlTypeInfoIncludes();
             projectInfo.IsInputValidationEnabled = TypeExists(KnownTypes.IInputValidationControl, _loadedAssemblies);
             return projectInfo;
@@ -3204,6 +3221,11 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             var projectXamlPaths = new HashSet<string>(
                 SourceFileManager.ProjectXamlTaskItems.Select(item => Path.GetFullPath(item.SourceXamlFullPath)),
                 StringComparer.OrdinalIgnoreCase);
+            if (!String.IsNullOrEmpty(CppWinRTApplicationImplementationModule))
+            {
+                var application = SourceFileManager.ProjectXamlTaskItems.First(item => item.IsApplication);
+                projectXamlPaths.Remove(application.SourceXamlFullPath);
+            }
 
             // ClInclude is the '.h' files.  (the '.cpp' files are in ClCompile)
             foreach (var item in ClIncludeFiles)

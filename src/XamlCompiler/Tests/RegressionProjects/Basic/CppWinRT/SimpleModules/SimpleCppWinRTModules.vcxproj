@@ -210,15 +210,19 @@
       </ClCompile>
     </ItemGroup>
   </Target>
-  <Target Name="ValidateXamlModuleConsumerPreprocessorDefinitions"
+  <Target Name="ValidateXamlModuleConsumerCompileItems"
           Condition="'$(CppWinRTBuildModule)' == 'true'"
-          AfterTargets="XamlCppWinRTApplyGeneratedModuleReferences">
+          AfterTargets="XamlCppWinRTNormalizeLateGeneratedCompileInputs">
     <ItemGroup>
-      <_XamlConsumersWithModuleInterfaceDefinitions Include="@(ClCompile)"
-          Condition="'%(ClCompile.CompilerIteration)' == 'XamlGenerated' and $([System.String]::Copy(';%(ClCompile.PreprocessorDefinitions);').Contains(';XAML_IMPL_MODULE;'))" />
+      <_XamlGeneratedFixtureItems Include="@(ClCompile)" Condition="'%(ClCompile.CompilerIteration)' == 'XamlGenerated'" />
+      <_XamlGeneratedFixturePaths Include="@(_XamlGeneratedFixtureItems->'%(FullPath)')" />
+      <_XamlGeneratedFixtureModulesWithDefines Include="@(_XamlGeneratedFixtureItems)"
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(_XamlGeneratedFixtureItems.PreprocessorDefinitions)', '(^|;)(?:XAML_IMPL_MODULE|WINRT_IMPORT_MODULE)(?:=[^;]*)?(?=;|$)'))" />
     </ItemGroup>
-    <Error Condition="'@(_XamlConsumersWithModuleInterfaceDefinitions)' != ''"
-           Text="XAML Pass2 consumers inherited module-interface producer definitions: @(_XamlConsumersWithModuleInterfaceDefinitions)" />
+    <Error Condition="'@(_XamlGeneratedFixturePaths->Count())' != '@(_XamlGeneratedFixturePaths->Distinct()->Count())'"
+           Text="XAML Pass 2 contains duplicate native compile items." />
+    <Error Condition="'@(_XamlGeneratedFixtureModulesWithDefines)' != ''"
+           Text="XAML Pass 2 inherited module preprocessor definitions: @(_XamlGeneratedFixtureModulesWithDefines)" />
   </Target>
   <Target Name="CompileOnlyGeneratedXamlInterfaces"
           Condition="'$(ValidateXamlInterfacesOnly)' == 'true'"

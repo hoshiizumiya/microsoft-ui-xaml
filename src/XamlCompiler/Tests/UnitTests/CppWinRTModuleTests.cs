@@ -69,6 +69,12 @@ namespace UnitTests
         }
 
         [TestMethod]
+        public void ProjectionDependency_DoesNotTreatVoidReturnAsNamespaceDependency()
+        {
+            CollectionAssert.AreEqual(Array.Empty<string>(), CppWinRTProjectionDependency.GetNamespaces(typeof(void)));
+        }
+
+        [TestMethod]
         public void ClassModuleIdentity_PreservesReadableValidSegmentsAndEscapesKeywords()
         {
             Assert.AreEqual("OpenNet.Application_Xaml", CppWinRTProjectionDependency.GetXamlPrimaryModuleName("OpenNet"));
@@ -210,13 +216,14 @@ namespace UnitTests
             }
         }
 
-        private static List<FileNameAndContentPair> GeneratePage(bool buildModules, bool app = false, bool isPass1 = true, bool includeBinding = false)
+        private static List<FileNameAndContentPair> GeneratePage(bool buildModules, bool app = false, bool isPass1 = true, bool includeBinding = false, string applicationImplementationModule = null)
         {
             var helper = new TestHelper();
             var context = new CodeGeneratorProjectContext(new Version(KnownVersions.Latest), "Test")
             {
                 RootNamespace = "Test", IsPass1 = isPass1, IsApplication = app, BuildXamlModules = buildModules
             };
+            context.ProjectInfo.CppWinRTApplicationImplementationModule = applicationImplementationModule;
             string element = app ? "Application" : "Page";
             // Pass 2 resolves x:Bind against the x:Class type, so binding fixtures must
             // load a real user type instead of the declaration-only Test.MainPage.
@@ -279,6 +286,26 @@ namespace UnitTests
         }
 
         [TestMethod]
+        public void App_Pass2CanImportAnAuthoredImplementationModule()
+        {
+            const string implementationModule = "Test.Startup";
+            string source = GeneratePage(true, app: true, isPass1: false, applicationImplementationModule: implementationModule)
+                .Single().Contents;
+            StringAssert.Contains(source, "import Test.Startup;");
+            StringAssert.Contains(source, "winrt::make<");
+            Assert.IsFalse(source.Contains("#include \"MainPage.h\""));
+
+            string declarations = GeneratePage(true, app: true, applicationImplementationModule: implementationModule)
+                .Single(file => file.FileName.EndsWith(".ixx", StringComparison.Ordinal)).Contents;
+            Assert.IsFalse(declarations.Contains("import Test.Startup;"));
+
+            string legacySource = GeneratePage(false, app: true, isPass1: false, applicationImplementationModule: implementationModule)
+                .Single().Contents;
+            StringAssert.Contains(legacySource, "#include \"MainPage.h\"");
+            Assert.IsFalse(legacySource.Contains("import Test.Startup;"));
+        }
+
+        [TestMethod]
         public void PageModule_ReExportsBindingInfoUsedByItsPublicTemplate()
         {
             var files = GeneratePage(true, app: false, isPass1: true, includeBinding: true);
@@ -294,6 +321,8 @@ namespace UnitTests
             {
                 var source = GeneratePage(true, app: app, isPass1: false).Single().Contents;
                 AssertImplementationImportsStandardLibrary(source);
+                Assert.AreEqual(app, source.Contains("#include <windows.h>"));
+                Assert.IsFalse(source.Contains("#include <winrt/base_macros.h>"));
             }
         }
 
@@ -421,6 +450,8 @@ namespace UnitTests
                 {
                     Assert.IsFalse(source.Contents.Contains("pch.h"));
                     AssertImplementationImportsStandardLibrary(source.Contents);
+                    Assert.AreEqual(source.FileName == "XamlTypeInfo.g.cpp", source.Contents.Contains("#include <windows.h>"));
+                    Assert.AreEqual(source.FileName == "XamlMetaDataProvider.cpp", source.Contents.Contains("#include <winrt/base_macros.h>"));
                 }
             }
             project.BuildXamlModules = false;

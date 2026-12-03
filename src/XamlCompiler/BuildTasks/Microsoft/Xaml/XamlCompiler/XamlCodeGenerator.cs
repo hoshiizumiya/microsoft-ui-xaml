@@ -126,12 +126,17 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                     importedModules.Add(CppWinRTProjectionDependency.GetTypeInfoModuleName(_projectInfo.RootNamespace));
                 }
 
-                string preamble = CppWinRTProjectionDependency.WriteImplementationUnitPreamble(
-                    model.NeededCppWinRTProjectionNamespaces,
-                    importedModules);
+                if (codeInfo.IsApplication && !String.IsNullOrEmpty(_projectInfo.CppWinRTApplicationImplementationModule))
+                {
+                    importedModules.Add(_projectInfo.CppWinRTApplicationImplementationModule);
+                }
                 string localHeaders = String.Join(
                     Environment.NewLine,
                     model.NeededLocalXamlHeaderFiles.Select(header => "#include \"" + header + "\""));
+                string preamble = CppWinRTProjectionDependency.WriteImplementationUnitPreamble(
+                    model.NeededCppWinRTProjectionNamespaces,
+                    importedModules,
+                    includeWindows: codeInfo.IsApplication || localHeaders.Length != 0);
                 retList.Add(new FileNameAndContentPair(
                     codeInfo.BaseFileName + ".xaml.g.cpp",
                     CppWinRTProjectionDependency.NormalizeGeneratedSource(preamble + "\n" + localHeaders + "\n" + code)));
@@ -215,13 +220,15 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                 };
                 string typeInfoPreamble = CppWinRTProjectionDependency.WriteImplementationUnitPreamble(
                     implementationProjectionNamespaces,
-                    importedModules);
+                    importedModules,
+                    includeWindows: true);
                 // CppWinRT emits this ordinary source wrapper for the metadata provider IDL.
                 // Replace its legacy XamlMetaDataProvider.h include with an explicit TypeInfo
                 // module import, then compile the generated producer scaffold in the same TU.
                 string metadataProviderPreamble = CppWinRTProjectionDependency.WriteImplementationUnitPreamble(
                     projectionNamespaces,
-                    new[] { moduleName });
+                    new[] { moduleName },
+                    includeCppWinRTMacros: true);
                 retList.Add(new FileNameAndContentPair(
                     "XamlMetaDataProvider.cpp",
                     CppWinRTProjectionDependency.NormalizeGeneratedSource(metadataProviderPreamble + "\n#include \"XamlMetaDataProvider.g.cpp\"\n")));
