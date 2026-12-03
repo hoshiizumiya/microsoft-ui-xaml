@@ -46,6 +46,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
 
         // Properties only relevent for C++
         public Dictionary<String, String> ClassToHeaderFileMap { get; set; }
+        public string CppWinRTApplicationImplementationModule { get; set; }
 
         public string GenXbf32Path { get; set; }
         public string GenXbf64Path { get; set; }

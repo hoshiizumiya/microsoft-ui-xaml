@@ -41,6 +41,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.MSBuildInterop
             MSBuild_TargetPath = item?.GetMetadata("TargetPath");
             MSBuild_XamlResourceMapName = item?.GetMetadata("XamlResourceMapName");
             MSBuild_XamlComponentResourceLocation = item?.GetMetadata("XamlComponentResourceLocation");
+            MSBuild_XamlImplementationModule = item?.GetMetadata("_XamlImplementationModule");
         }
 
         public string DependentUpon { get; set; }
@@ -62,5 +63,6 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.MSBuildInterop
         public string MSBuild_XamlResourceMapName { get; set; }
 
         public string MSBuild_XamlComponentResourceLocation { get; set; }
+        public string MSBuild_XamlImplementationModule { get; set; }
     }
 }
