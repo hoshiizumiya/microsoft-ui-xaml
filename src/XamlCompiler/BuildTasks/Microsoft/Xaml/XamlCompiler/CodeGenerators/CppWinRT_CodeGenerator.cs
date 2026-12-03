@@ -50,7 +50,9 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                 adjustedType = adjustedType.GetElementType();
             }
 
-            if (adjustedType == null || XamlSchemaCodeInfo.IsProjectedPrimitiveCppType(adjustedType.FullName))
+            // Method bindings can have a void return type with no projection dependency.
+            if (adjustedType == null || adjustedType.FullName == "System.Void" ||
+                XamlSchemaCodeInfo.IsProjectedPrimitiveCppType(adjustedType.FullName))
             {
                 return null;
             }
@@ -253,7 +255,10 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
             text.AppendLine("// Generated XAML declaration module.");
             text.AppendLine("module;");
             text.AppendLine("#include <unknwn.h>");
-            text.AppendLine("#include <winrt/base_macros.h>");
+            if (!String.IsNullOrWhiteSpace(cppWinRTProducerHeader))
+            {
+                text.AppendLine("#include <winrt/base_macros.h>");
+            }
             text.AppendLine("// Undefine GetCurrentTime macro to prevent");
             text.AppendLine("// conflict with Storyboard::GetCurrentTime");
             text.AppendLine("#undef GetCurrentTime");
@@ -301,13 +306,21 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
 
         public static string WriteImplementationUnitPreamble(
             IEnumerable<string> projectionNamespaces,
-            IEnumerable<string> importedModules)
+            IEnumerable<string> importedModules,
+            bool includeWindows = false,
+            bool includeCppWinRTMacros = false)
         {
             var text = new StringBuilder();
             text.AppendLine(GeneratedFileHeader);
-            text.AppendLine("#include <windows.h>");
+            if (includeWindows)
+            {
+                text.AppendLine("#include <windows.h>");
+            }
             text.AppendLine("#include <unknwn.h>");
-            text.AppendLine("#include <winrt/base_macros.h>");
+            if (includeCppWinRTMacros)
+            {
+                text.AppendLine("#include <winrt/base_macros.h>");
+            }
             text.AppendLine("// Undefine GetCurrentTime macro to prevent");
             text.AppendLine("// conflict with Storyboard::GetCurrentTime");
             text.AppendLine("#undef GetCurrentTime");

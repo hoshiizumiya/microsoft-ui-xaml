@@ -620,7 +620,10 @@ namespace UnitTests
             if (lang == CodeGenLanguage.Cpp || lang == CodeGenLanguage.CppWinRT)
             {
                 cpx.ProjectInfo.ClassToHeaderFileMap = new Dictionary<string, string>();
-                cpx.ProjectInfo.ClassToHeaderFileMap.Add(sharedCodeInfo.ClassName.FullName, sharedCodeInfo.ClassName.ShortName + ".h");
+                if (!cpx.BuildXamlModules || !cpx.IsApplication || String.IsNullOrEmpty(projectInfo.CppWinRTApplicationImplementationModule))
+                {
+                    cpx.ProjectInfo.ClassToHeaderFileMap.Add(sharedCodeInfo.ClassName.FullName, sharedCodeInfo.ClassName.ShortName + ".h");
+                }
 
                 if (!cpx.IsPass1)
                 {
