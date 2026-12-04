@@ -400,13 +400,13 @@ Licensed under the MIT License. See LICENSE in the project root for license info
     <!-- A copy of the first pass, without the WarningLevel manipulation -->
     <!-- Pass 1 declares :Xaml before the VC scanner can compile the authored primary interface. -->
     <Target Name="XamlCppWinRTPreparePageLayout" BeforeTargets="MarkupCompilePass1;DesignTimeMarkupCompilationCT">
-        <ItemGroup Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true' and '$(CppWinRTXamlCodeBehindPartitions)' == 'true'">
+        <ItemGroup Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'">
             <_XamlEarlyCodeBehindInterfaces Include="@(ClCompile)"
                 Condition="'%(ClCompile.ExcludedFromBuild)' != 'true' and '%(ClCompile.DependentUpon)' != '' and ('%(ClCompile.CompileAs)' == 'CompileAsCppModule' or '%(ClCompile.Extension)' == '.ixx' or '%(ClCompile.Extension)' == '.cppm')" />
         </ItemGroup>
         <ResolveXamlCppWinRTCodeBehind Condition="'@(_XamlEarlyCodeBehindInterfaces)' != ''"
                 Pages="@(Page)" Interfaces="@(_XamlEarlyCodeBehindInterfaces)" ProjectDirectory="$(MSBuildProjectDirectory)"
-                UsePagePartitions="true" LayoutOnly="true">
+                LayoutOnly="true">
             <Output TaskParameter="ResolvedPages" ItemName="_XamlPass1Pages" />
         </ResolveXamlCppWinRTCodeBehind>
         <ItemGroup Condition="'@(_XamlEarlyCodeBehindInterfaces)' == ''">
@@ -684,9 +684,20 @@ Licensed under the MIT License. See LICENSE in the project root for license info
       does not introduce a second ProjectReference protocol.
     -->
     <PropertyGroup>
-        <CppWinRTXamlCodeBehindPartitions Condition="'$(CppWinRTXamlCodeBehindPartitions)' == ''">false</CppWinRTXamlCodeBehindPartitions>
         <XamlCppWinRTModuleIfcDir Condition="'$(XamlCppWinRTModuleIfcDir)' == ''">$(IntDir)XamlModules\</XamlCppWinRTModuleIfcDir>
     </PropertyGroup>
+
+    <Target Name="XamlCppWinRTProvideModuleManifest"
+            Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'"
+            DependsOnTargets="MarkupCompilePass1"
+            BeforeTargets="CppWinRTMakeComponentProjection">
+        <PropertyGroup>
+            <CppWinRTXamlModulesManifest>$([MSBuild]::NormalizePath($(MSBuildProjectDirectory), $(XamlGeneratedOutputPath), 'XamlModules.list'))</CppWinRTXamlModulesManifest>
+        </PropertyGroup>
+        <!-- Clear the last active page without dropping the incremental input. -->
+        <WriteLinesToFile Condition="'@(Page)@(ApplicationDefinition)' == '' and Exists('$(CppWinRTXamlModulesManifest)')"
+                          File="$(CppWinRTXamlModulesManifest)" Lines="" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    </Target>
 
     <!-- Dedicated sources are discovered before the normal VC module scanner. -->
     <Target Name="XamlCppWinRTRemoveInactiveModuleOutputs"
@@ -696,7 +707,8 @@ Licensed under the MIT License. See LICENSE in the project root for license info
             <_XamlModuleGeneratedDir>$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(XamlGeneratedOutputPath)))</_XamlModuleGeneratedDir>
         </PropertyGroup>
         <ItemGroup>
-            <_XamlInactiveModuleOutputs Include="$(XamlCppWinRTModuleIfcDir)**\*;$(_XamlModuleGeneratedDir)**\*.xaml.g.ixx;$(_XamlModuleGeneratedDir)Application_Xaml.Support.g.ixx;$(_XamlModuleGeneratedDir)XamlSupport.g.ixx;$(_XamlModuleGeneratedDir)Application_Xaml.g.ixx;$(_XamlModuleGeneratedDir)XamlModules.list" />
+            <_XamlInactiveModuleOutputs Include="$(XamlCppWinRTModuleIfcDir)**\*;$(_XamlModuleGeneratedDir)**\*.xaml.g.ixx;$(_XamlModuleGeneratedDir)Application_Xaml.Support.g.ixx;$(_XamlModuleGeneratedDir)XamlSupport.g.ixx;$(_XamlModuleGeneratedDir)Application_Xaml.g.ixx" />
+            <_XamlInactiveModuleOutputs Include="$(_XamlModuleGeneratedDir)XamlModules.list" Condition="'$(CppWinRTBuildModule)' != 'true'" />
             <_XamlInactiveModuleOutputs Include="$(_XamlModuleGeneratedDir)**\*.xaml.g.h;$(_XamlModuleGeneratedDir)**\*.xaml.g.hpp;$(_XamlModuleGeneratedDir)**\*.xaml.g.hpp.backup"
                 Condition="'@(Page)' == '' and '@(ApplicationDefinition)' == ''" />
         </ItemGroup>
@@ -867,8 +879,7 @@ Licensed under the MIT License. See LICENSE in the project root for license info
                 Applications="@(ApplicationDefinition)"
                 Pages="@(Page)"
                 Interfaces="@(_XamlCodeBehindModuleInterfaces)"
-                ProjectDirectory="$(MSBuildProjectDirectory)"
-                UsePagePartitions="$(CppWinRTXamlCodeBehindPartitions)">
+                ProjectDirectory="$(MSBuildProjectDirectory)">
             <Output TaskParameter="ResolvedApplications" ItemName="_XamlPass2Applications" />
             <Output TaskParameter="ResolvedPages" ItemName="_XamlPass2Pages" />
         </ResolveXamlCppWinRTCodeBehind>
@@ -1250,7 +1261,6 @@ Licensed under the MIT License. See LICENSE in the project root for license info
       <Task>
         <Using Namespace="System" />
         <Using Namespace="System.Collections.Generic" />
-        <Using Namespace="System.Linq" />
         <Using Namespace="Microsoft.Build.Framework" />
         <Using Namespace="Microsoft.Build.Utilities" />
         <Code Type="Fragment" Language="cs"><![CDATA[
@@ -1264,16 +1274,6 @@ Licensed under the MIT License. See LICENSE in the project root for license info
                 }
 
                 var item = new TaskItem(input);
-                // Split the MSBuild list without splitting an escaped semicolon inside a definition.
-                var definitions = ((ITaskItem2)item).GetMetadataValueEscaped("PreprocessorDefinitions")
-                    .Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)
-                    .Where(definition =>
-                    {
-                        string value = Uri.UnescapeDataString(definition).Trim();
-                        return value != "WINRT_IMPORT_MODULE" &&
-                            !value.StartsWith("WINRT_IMPORT_MODULE=", StringComparison.Ordinal);
-                    });
-                item.SetMetadata("PreprocessorDefinitions", String.Join(";", definitions));
                 item.SetMetadata("PrecompiledHeader", "NotUsing");
                 items.Add(item);
             }
@@ -1285,8 +1285,7 @@ Licensed under the MIT License. See LICENSE in the project root for license info
     <!--
       The VC XAML targets can materialize another compile item for a source that
       XamlC already registered. Canonicalize only the late generated inputs, after
-      Pass 2 has registered all of them. The generated consumers own their
-      WINRT_IMPORT_MODULE definition.
+      Pass 2 has registered all of them.
     -->
     <Target Name="XamlCppWinRTNormalizeLateGeneratedCompileInputs"
             Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'"

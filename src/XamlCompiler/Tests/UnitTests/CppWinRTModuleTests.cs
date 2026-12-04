@@ -265,12 +265,14 @@ namespace UnitTests
 
             string module = modules.Single(file => file.FileName.EndsWith(".ixx")).Contents;
             StringAssert.Contains(module, "export module Test.Application_Xaml.MainPage;");
-            StringAssert.Contains(module, "#define WINRT_IMPORT_MODULE");
+            Assert.IsFalse(module.Contains("WINRT_IMPORT_MODULE"));
             // TestHelper intentionally materializes DummyFile.xaml. The producer scaffold is
             // nevertheless named from x:Class (Test.MainPage), as cppwinrt emits MainPage.g.h.
             StringAssert.Contains(module, "#include \"MainPage.g.h\"");
             Assert.IsFalse(module.Contains("#include \"DummyFile.g.h\""));
-            StringAssert.Contains(module, "#define XAML_IMPL_MODULE");
+            Assert.IsFalse(module.Contains("XAML_IMPL_MODULE"));
+            Assert.IsFalse(module.Contains("XAML_EXPORT"));
+            StringAssert.Contains(module, "export extern \"C++\" namespace");
             StringAssert.Contains(module, "struct MainPageT");
             StringAssert.Contains(module, "export import winrt.Microsoft.UI.Xaml.Controls;");
             Assert.IsFalse(module.Contains("WINRT_XAML"));
@@ -328,14 +330,23 @@ namespace UnitTests
         public void PageCodeBehind_UsesTheAuthoredPrimaryInterface()
         {
             const string primaryModule = "winrt.Test.implementation.MainPage";
-            var declaration = GeneratePage(true, partitioned: true)
-                .Single(file => file.FileName.EndsWith(".ixx", StringComparison.Ordinal)).Contents;
+            var declarationFile = GeneratePage(true, partitioned: true).Single();
+            StringAssert.EndsWith(declarationFile.FileName, ".xaml.g.ixx");
+            string declaration = declarationFile.Contents;
             StringAssert.Contains(declaration, $"export module {primaryModule}:Xaml;");
+            StringAssert.Contains(declaration, "export import :Producer;");
+            Assert.IsFalse(declaration.Contains("#include \"MainPage.g.h\""));
+            Assert.IsFalse(declaration.Contains("struct MainPage_base;"));
+            StringAssert.Contains(declaration, "export namespace winrt::Test::implementation");
             Assert.IsFalse(declaration.Contains($"import {primaryModule};"));
+            Assert.IsFalse(declaration.Contains("XAML_IMPL_MODULE"));
+            Assert.IsFalse(declaration.Contains("XAML_EXPORT"));
+            Assert.IsFalse(declaration.Contains("extern \"C++\""));
 
             var implementation = GeneratePage(true, isPass1: false, implementationModule: primaryModule, partitioned: true)
                 .Single().Contents;
-            StringAssert.Contains(implementation, $"import {primaryModule};");
+            StringAssert.Contains(implementation, $"module {primaryModule};");
+            Assert.IsFalse(implementation.Contains($"import {primaryModule};"));
             Assert.IsFalse(implementation.Contains($"import {primaryModule}:Xaml;"));
             Assert.IsFalse(implementation.Contains("#include \"MainPage.h\""));
         }
@@ -365,7 +376,7 @@ namespace UnitTests
                 int platformInclude = source.IndexOf("#include <unknwn.h>", StringComparison.Ordinal);
                 int moduleDeclaration = source.IndexOf("export module ", StringComparison.Ordinal);
                 int standardLibraryImport = source.IndexOf("import std;", StringComparison.Ordinal);
-                int declarations = source.IndexOf("#define XAML_IMPL_MODULE", StringComparison.Ordinal);
+                int declarations = source.IndexOf("export extern \"C++\" namespace", StringComparison.Ordinal);
                 Assert.IsTrue(globalFragment >= 0 && platformInclude > globalFragment && moduleDeclaration > platformInclude);
                 Assert.IsTrue(standardLibraryImport > moduleDeclaration && declarations > standardLibraryImport);
             }
@@ -456,7 +467,7 @@ namespace UnitTests
             StringAssert.Contains(moduleText, "import Test.Application_Xaml.BindingInfo;");
             StringAssert.Contains(moduleText, "import winrt.ProjectionDependencyFixtures.Providers;");
             StringAssert.Contains(moduleText, "import winrt_base;");
-            StringAssert.Contains(moduleText, "#define WINRT_IMPORT_MODULE");
+            Assert.IsFalse(moduleText.Contains("WINRT_IMPORT_MODULE"));
             Assert.IsFalse(moduleText.Contains("Application_Xaml.Support"));
             Assert.IsFalse(moduleText.Contains("\nmodule;"));
             Assert.IsFalse(moduleText.Contains("module Test.Application_Xaml.TypeInfo;"));

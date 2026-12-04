@@ -17,7 +17,6 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.Tasks
         public ITaskItem[] Applications { get; set; } = Array.Empty<ITaskItem>();
         public ITaskItem[] Pages { get; set; } = Array.Empty<ITaskItem>();
         public ITaskItem[] Interfaces { get; set; } = Array.Empty<ITaskItem>();
-        public bool UsePagePartitions { get; set; }
         public bool LayoutOnly { get; set; }
 
         [Required]
@@ -86,7 +85,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.Tasks
             }
 
             ResolvedApplications = Applications.Select(app => resolve(app, false)).ToArray();
-            ResolvedPages = Pages.Select(page => resolve(page, UsePagePartitions)).ToArray();
+            ResolvedPages = Pages.Select(page => resolve(page, true)).ToArray();
             return !Log.HasLoggedErrors;
         }
 

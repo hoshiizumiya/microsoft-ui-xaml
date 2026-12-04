@@ -20,6 +20,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
         public string OutputFolderFullpath { get; private set; }
         public List<string> IncludeFolderList { get; private set; }
         public bool IsPass1 { get; private set; }
+        public bool BuildCppWinRTModules { get; }
         public bool XbfGenerationIsDisabled { get; private set; }
         public List<TaskItemFilename> ProjectXamlTaskItems { get; private set; }
         public List<TaskItemFilename> Sdk80XamlTaskItems { get; private set; }
@@ -32,6 +33,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
         public SourceFileManager(CompileXamlInternal compiler)
         {
             IsPass1 = compiler.IsPass1;
+            BuildCppWinRTModules = compiler.BuildXamlModules && compiler.Language.Name == ProgrammingLanguage.CppWinRT;
             SavedState = compiler.SaveState;
             XbfGenerationIsDisabled = compiler.DisableXbfGeneration;
             ProjectFolderFullpath = compiler.ProjectFolderFullpath;

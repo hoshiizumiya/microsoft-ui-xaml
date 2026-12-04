@@ -66,17 +66,22 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
             {
                 string className = codeInfo.ClassName.FullName;
                 bool useCodeBehindPartition = _projectInfo.PartitionedXamlClasses.Contains(className);
+                // Incremental type info still calls dispatch functions from a global
+                // translation unit, so that path retains the existing linkage.
+                bool ownsPageDeclarations = useCodeBehindPartition && !_projectInfo.GenerateIncrementalTypeInfo;
                 string moduleName = CppWinRTProjectionDependency.GetXamlDeclarationModuleName(
                     _projectInfo.RootNamespace, className, useCodeBehindPartition);
                 var retList = new List<FileNameAndContentPair>();
 
                 if (_isPass1)
                 {
-                    // C++/WinRT probes for <Type>.xaml.g.h before emitting its legacy TypeT = Type_base
-                    // fallback. Keep that physical probe file, but move every XamlC declaration into the BMI.
-                    retList.Add(new FileNameAndContentPair(
-                        codeInfo.BaseFileName + _language.Pass1Extension,
-                        CppWinRTProjectionDependency.WriteXamlHeaderSentinel(moduleName)));
+                    if (!useCodeBehindPartition)
+                    {
+                        // Standalone interfaces still use the C++/WinRT producer header probe.
+                        retList.Add(new FileNameAndContentPair(
+                            codeInfo.BaseFileName + _language.Pass1Extension,
+                            CppWinRTProjectionDependency.WriteXamlHeaderSentinel(moduleName)));
+                    }
 
                     IEnumerable<string> projectionNamespaces = model.DeclarationCppWinRTProjectionNamespaces;
                     // A C++/WinRT producer <Type>.g.h defines <Type>_base in terms of the
@@ -89,6 +94,10 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                     }
 
                     var exportedModules = new List<string>();
+                    if (useCodeBehindPartition)
+                    {
+                        exportedModules.Add(":Producer");
+                    }
                     if (codeInfo.BindStatus != BindStatus.None)
                     {
                         exportedModules.Add(CppWinRTProjectionDependency.GetBindingInfoModuleName(_projectInfo.RootNamespace));
@@ -105,21 +114,37 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                             projectionNamespaces,
                             code,
                             exportedModules: exportedModules,
-                            // cppwinrt names the producer scaffold after the runtimeclass, not the
-                            // XAML item. These names can differ (for example DummyFile.xaml can
-                            // declare Test.MainPage), so derive <Type>.g.h from x:Class.
-                            cppWinRTProducerHeader: codeInfo.IsApplication ? null : codeInfo.ClassName.ShortName + ".g.h")));
+                            // Standalone interfaces still use the producer header named after x:Class.
+                            cppWinRTProducerHeader: codeInfo.IsApplication || useCodeBehindPartition ? null : codeInfo.ClassName.ShortName + ".g.h",
+                            ownsPageDeclarations: ownsPageDeclarations)));
                     return retList;
                 }
 
                 // The T4 body still contains the legacy preamble so header builds remain unchanged.
                 // Module builds own the TU preamble here and keep only the implementation body.
-                code = KeepFrom(code, codeInfo.IsApplication ? "#if defined _DEBUG" : "#pragma warning(push)");
-
-                var importedModules = new List<string>
+                code = KeepFrom(code, codeInfo.IsApplication ? "#if defined _DEBUG" : "#pragma warning(push)")
+                    .Replace("\r\n", "\n");
+                if (!codeInfo.IsApplication)
                 {
-                    useCodeBehindPartition ? CppWinRTProjectionDependency.GetCodeBehindPrimaryModuleName(className) : moduleName,
-                };
+                    // Optional template sections can leave blank lines just inside the namespace.
+                    string namespaceStart = "namespace winrt::" + codeInfo.ClassName.Namespace.Replace(".", "::") + "::implementation\n{\n";
+                    int bodyStart = code.IndexOf(namespaceStart, StringComparison.Ordinal);
+                    if (bodyStart >= 0)
+                    {
+                        bodyStart += namespaceStart.Length;
+                        code = code.Substring(0, bodyStart) + code.Substring(bodyStart).TrimStart('\n');
+                    }
+                }
+
+                string primaryModule = useCodeBehindPartition
+                    ? CppWinRTProjectionDependency.GetCodeBehindPrimaryModuleName(className)
+                    : moduleName;
+                string implementationModule = ownsPageDeclarations ? primaryModule : null;
+                var importedModules = new List<string>();
+                if (implementationModule == null)
+                {
+                    importedModules.Add(primaryModule);
+                }
                 if (codeInfo.BindStatus != BindStatus.None)
                 {
                     importedModules.Add(CppWinRTProjectionDependency.GetBindingInfoModuleName(_projectInfo.RootNamespace));
@@ -129,17 +154,25 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                     importedModules.Add(CppWinRTProjectionDependency.GetTypeInfoModuleName(_projectInfo.RootNamespace));
                 }
 
-                importedModules.AddRange(model.NeededLocalXamlImplementationModules);
+                importedModules.AddRange(model.NeededLocalXamlImplementationModules.Where(name => name != implementationModule));
                 string localHeaders = String.Join(
                     Environment.NewLine,
                     model.NeededLocalXamlHeaderFiles.Select(header => "#include \"" + header + "\""));
                 string preamble = CppWinRTProjectionDependency.WriteImplementationUnitPreamble(
                     model.NeededCppWinRTProjectionNamespaces,
                     importedModules,
-                    includeWindows: codeInfo.IsApplication || localHeaders.Length != 0);
+                    includeWindows: codeInfo.IsApplication || localHeaders.Length != 0,
+                    implementationModule: implementationModule);
+                if (implementationModule != null && localHeaders.Length != 0)
+                {
+                    localHeaders = "extern \"C++\"\n{\n" + localHeaders + "\n}";
+                }
+                string source = preamble.TrimEnd() + "\n\n"
+                    + (localHeaders.Length == 0 ? String.Empty : localHeaders + "\n\n")
+                    + code.TrimEnd() + "\n";
                 retList.Add(new FileNameAndContentPair(
                     codeInfo.BaseFileName + ".xaml.g.cpp",
-                    CppWinRTProjectionDependency.NormalizeGeneratedSource(preamble + "\n" + localHeaders + "\n" + code)));
+                    CppWinRTProjectionDependency.NormalizeGeneratedSource(source)));
                 return retList;
             }
 
