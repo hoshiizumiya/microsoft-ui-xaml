@@ -28,7 +28,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
 
         public string XamlFeatureControlFlags { get; set; }
         public string XamlCodeGenerationControlFlags { get; set; }
-        public string CppWinRTApplicationImplementationModule { get; set; }
+        public string CppWinRTImplementationModules { get; set; }
         public string EnabledXamlOptionalChanges { get; set; }
         public string DisabledXamlOptionalChanges { get; set; }
         public bool? XamlTypeInfoHasMetadataProvider { get; set; }
@@ -198,7 +198,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
         private const string XMLNAME_XamlSourceFileData = "XamlSourceFileData";
         private const string XMLNAME_XamlFeatureControlFlags = "XamlFeatureControlFlags";
         private const string XMLNAME_XamlCodeGenerationControlFlags = "XamlCodeGenerationControlFlags";
-        private const string XMLNAME_CppWinRTApplicationImplementationModule = "CppWinRTApplicationImplementationModule";
+        private const string XMLNAME_CppWinRTImplementationModules = "CppWinRTImplementationModules";
         private const string XMLNAME_EnabledXamlOptionalChanges = "EnabledXamlOptionalChanges";
         private const string XMLNAME_DisabledXamlOptionalChanges = "DisabledXamlOptionalChanges";
         private const string XMLNAME_XamlTypeInfoHasMetadataProvider = "XamlTypeInfoHasMetadataProvider";
@@ -237,8 +237,9 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                                             XamlCodeGenerationControlFlags = child.InnerText;
                                             break;
 
-                                        case XMLNAME_CppWinRTApplicationImplementationModule:
-                                            CppWinRTApplicationImplementationModule = child.InnerText;
+                                        case "CppWinRTApplicationImplementationModule":
+                                        case XMLNAME_CppWinRTImplementationModules:
+                                            CppWinRTImplementationModules = child.InnerText;
                                             break;
 
                                         case XMLNAME_EnabledXamlOptionalChanges:
@@ -342,9 +343,9 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
 
                 writer.WriteElementString(XMLNAME_XamlFeatureControlFlags, XamlFeatureControlFlags);
                 writer.WriteElementString(XMLNAME_XamlCodeGenerationControlFlags, XamlCodeGenerationControlFlags);
-                if (!String.IsNullOrEmpty(CppWinRTApplicationImplementationModule))
+                if (!String.IsNullOrEmpty(CppWinRTImplementationModules))
                 {
-                    writer.WriteElementString(XMLNAME_CppWinRTApplicationImplementationModule, CppWinRTApplicationImplementationModule);
+                    writer.WriteElementString(XMLNAME_CppWinRTImplementationModules, CppWinRTImplementationModules);
                 }
                 writer.WriteElementString(XMLNAME_EnabledXamlOptionalChanges, EnabledXamlOptionalChanges);
                 writer.WriteElementString(XMLNAME_DisabledXamlOptionalChanges, DisabledXamlOptionalChanges);

@@ -64,7 +64,10 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
 
             if (_language.Name == ProgrammingLanguage.CppWinRT && _projectInfo.BuildXamlModules)
             {
-                string moduleName = CppWinRTProjectionDependency.GetXamlClassModuleName(_projectInfo.RootNamespace, codeInfo.ClassName.FullName);
+                string className = codeInfo.ClassName.FullName;
+                bool useCodeBehindPartition = _projectInfo.PartitionedXamlClasses.Contains(className);
+                string moduleName = CppWinRTProjectionDependency.GetXamlDeclarationModuleName(
+                    _projectInfo.RootNamespace, className, useCodeBehindPartition);
                 var retList = new List<FileNameAndContentPair>();
 
                 if (_isPass1)
@@ -115,7 +118,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
 
                 var importedModules = new List<string>
                 {
-                    moduleName,
+                    useCodeBehindPartition ? CppWinRTProjectionDependency.GetCodeBehindPrimaryModuleName(className) : moduleName,
                 };
                 if (codeInfo.BindStatus != BindStatus.None)
                 {
@@ -126,10 +129,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                     importedModules.Add(CppWinRTProjectionDependency.GetTypeInfoModuleName(_projectInfo.RootNamespace));
                 }
 
-                if (codeInfo.IsApplication && !String.IsNullOrEmpty(_projectInfo.CppWinRTApplicationImplementationModule))
-                {
-                    importedModules.Add(_projectInfo.CppWinRTApplicationImplementationModule);
-                }
+                importedModules.AddRange(model.NeededLocalXamlImplementationModules);
                 string localHeaders = String.Join(
                     Environment.NewLine,
                     model.NeededLocalXamlHeaderFiles.Select(header => "#include \"" + header + "\""));
@@ -165,8 +165,9 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                 {
                     projectionNamespaces.Add(_projectInfo.RootNamespace);
                 }
+                var typeInfo = new TypeInfoDefinition(_projectInfo, _schemaInfo);
                 var implementationProjectionNamespaces = projectionNamespaces
-                    .Concat(new TypeInfoDefinition(_projectInfo, _schemaInfo).NeededCppWinRTProjectionNamespaces)
+                    .Concat(typeInfo.NeededCppWinRTProjectionNamespaces)
                     .Distinct(StringComparer.Ordinal)
                     .ToList();
 
@@ -218,6 +219,16 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                     CppWinRTProjectionDependency.GetBindingInfoModuleName(_projectInfo.RootNamespace),
                     CppWinRTProjectionDependency.GetXamlPrimaryModuleName(_projectInfo.RootNamespace),
                 };
+                if (!_projectInfo.GenerateIncrementalTypeInfo)
+                {
+                    foreach (var type in typeInfo.TypeInfos.Where(type => type.IsLocalType && type.HasActivator))
+                    {
+                        if (_projectInfo.ClassToImplementationModuleMap.TryGetValue(type.StandardName, out var implementationModule))
+                        {
+                            importedModules.Add(implementationModule);
+                        }
+                    }
+                }
                 string typeInfoPreamble = CppWinRTProjectionDependency.WriteImplementationUnitPreamble(
                     implementationProjectionNamespaces,
                     importedModules,

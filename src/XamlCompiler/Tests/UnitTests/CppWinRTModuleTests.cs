@@ -216,18 +216,25 @@ namespace UnitTests
             }
         }
 
-        private static List<FileNameAndContentPair> GeneratePage(bool buildModules, bool app = false, bool isPass1 = true, bool includeBinding = false, string applicationImplementationModule = null)
+        private static List<FileNameAndContentPair> GeneratePage(bool buildModules, bool app = false, bool isPass1 = true, bool includeBinding = false, string implementationModule = null, bool partitioned = false)
         {
             var helper = new TestHelper();
             var context = new CodeGeneratorProjectContext(new Version(KnownVersions.Latest), "Test")
             {
                 RootNamespace = "Test", IsPass1 = isPass1, IsApplication = app, BuildXamlModules = buildModules
             };
-            context.ProjectInfo.CppWinRTApplicationImplementationModule = applicationImplementationModule;
             string element = app ? "Application" : "Page";
             // Pass 2 resolves x:Bind against the x:Class type, so binding fixtures must
             // load a real user type instead of the declaration-only Test.MainPage.
             string className = includeBinding ? "LibManagedDll.BindPathParserClass" : "Test.MainPage";
+            if (partitioned)
+            {
+                context.ProjectInfo.PartitionedXamlClasses.Add(className);
+            }
+            if (implementationModule != null)
+            {
+                context.ProjectInfo.ClassToImplementationModuleMap.Add(className, implementationModule);
+            }
             string xamlStart = "<" + element + " xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' x:Class='" + className + "'";
             string xaml = includeBinding
                 ? xamlStart + "><TextBlock Text='{x:Bind StringProperty}' /></" + element + ">"
@@ -286,23 +293,26 @@ namespace UnitTests
         }
 
         [TestMethod]
-        public void App_Pass2CanImportAnAuthoredImplementationModule()
+        public void Pass2CanImportAnAuthoredImplementationModule()
         {
-            const string implementationModule = "Test.Startup";
-            string source = GeneratePage(true, app: true, isPass1: false, applicationImplementationModule: implementationModule)
-                .Single().Contents;
-            StringAssert.Contains(source, "import Test.Startup;");
-            StringAssert.Contains(source, "winrt::make<");
-            Assert.IsFalse(source.Contains("#include \"MainPage.h\""));
+            const string implementationModule = "Test.Authored";
+            foreach (bool app in new[] { true, false })
+            {
+                string source = GeneratePage(true, app: app, isPass1: false, implementationModule: implementationModule)
+                    .Single().Contents;
+                StringAssert.Contains(source, "import Test.Authored;");
+                StringAssert.Contains(source, app ? "winrt::make<" : "::InitializeComponent(");
+                Assert.IsFalse(source.Contains("#include \"MainPage.h\""));
 
-            string declarations = GeneratePage(true, app: true, applicationImplementationModule: implementationModule)
-                .Single(file => file.FileName.EndsWith(".ixx", StringComparison.Ordinal)).Contents;
-            Assert.IsFalse(declarations.Contains("import Test.Startup;"));
+                string declarations = GeneratePage(true, app: app, implementationModule: implementationModule)
+                    .Single(file => file.FileName.EndsWith(".ixx", StringComparison.Ordinal)).Contents;
+                Assert.IsFalse(declarations.Contains("import Test.Authored;"));
 
-            string legacySource = GeneratePage(false, app: true, isPass1: false, applicationImplementationModule: implementationModule)
-                .Single().Contents;
-            StringAssert.Contains(legacySource, "#include \"MainPage.h\"");
-            Assert.IsFalse(legacySource.Contains("import Test.Startup;"));
+                string legacySource = GeneratePage(false, app: app, isPass1: false, implementationModule: implementationModule)
+                    .Single().Contents;
+                StringAssert.Contains(legacySource, "#include \"MainPage.h\"");
+                Assert.IsFalse(legacySource.Contains("import Test.Authored;"));
+            }
         }
 
         [TestMethod]
@@ -312,6 +322,22 @@ namespace UnitTests
             string module = files.Single(file => file.FileName.EndsWith(".ixx")).Contents;
 
             StringAssert.Contains(module, "export import Test.Application_Xaml.BindingInfo;");
+        }
+
+        [TestMethod]
+        public void PageCodeBehind_UsesTheAuthoredPrimaryInterface()
+        {
+            const string primaryModule = "winrt.Test.implementation.MainPage";
+            var declaration = GeneratePage(true, partitioned: true)
+                .Single(file => file.FileName.EndsWith(".ixx", StringComparison.Ordinal)).Contents;
+            StringAssert.Contains(declaration, $"export module {primaryModule}:Xaml;");
+            Assert.IsFalse(declaration.Contains($"import {primaryModule};"));
+
+            var implementation = GeneratePage(true, isPass1: false, implementationModule: primaryModule, partitioned: true)
+                .Single().Contents;
+            StringAssert.Contains(implementation, $"import {primaryModule};");
+            Assert.IsFalse(implementation.Contains($"import {primaryModule}:Xaml;"));
+            Assert.IsFalse(implementation.Contains("#include \"MainPage.h\""));
         }
 
         [TestMethod]

@@ -205,6 +205,22 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
             return EncodeQualifiedName(runtimeClassName);
         }
 
+        public static string GetCodeBehindPrimaryModuleName(string runtimeClassName)
+        {
+            string qualifiedName = EncodeQualifiedName(runtimeClassName);
+            int separator = qualifiedName.LastIndexOf('.');
+            return separator < 0
+                ? "winrt.implementation." + qualifiedName
+                : "winrt." + qualifiedName.Insert(separator, ".implementation");
+        }
+
+        public static string GetXamlDeclarationModuleName(string rootNamespace, string runtimeClassName, bool useCodeBehindPartition)
+        {
+            return useCodeBehindPartition
+                ? GetCodeBehindPrimaryModuleName(runtimeClassName) + ":Xaml"
+                : GetXamlClassModuleName(rootNamespace, runtimeClassName);
+        }
+
         public static string GetBindingInfoModuleName(string rootNamespace)
         {
             return GetXamlPrimaryModuleName(rootNamespace) + ".BindingInfo";

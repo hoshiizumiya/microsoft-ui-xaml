@@ -122,7 +122,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
             this.Write("\r\n");
       if (ProjectInfo.GenerateIncrementalTypeInfo) { 
           foreach(var entry in Model.TypeInfos.OrderBy(t => t.StandardName, StringComparer.Ordinal)) { 
-              IncludeTemplate<CppWinRT_MetadataDelegates>(entry, ProjectInfo.ClassToHeaderFileMap.ContainsKey(entry.StandardName));
+              IncludeTemplate<CppWinRT_MetadataDelegates>(entry, ProjectInfo.ClassToHeaderFileMap.ContainsKey(entry.StandardName) ||
+                    ProjectInfo.ClassToImplementationModuleMap.ContainsKey(entry.StandardName));
           } 
       } else { 
           IncludeTemplate<CppWinRT_TemplatedMetadataDelegates>(Model);
