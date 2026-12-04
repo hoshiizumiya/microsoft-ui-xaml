@@ -344,7 +344,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
             IEnumerable<string> importedModules,
             bool includeWindows = false,
             bool includeCppWinRTMacros = false,
-            string implementationModule = null)
+            string implementationModule = null,
+            string globalIncludes = null)
         {
             var text = new StringBuilder();
             text.AppendLine(GeneratedFileHeader);
@@ -360,6 +361,10 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
             if (includeCppWinRTMacros)
             {
                 text.AppendLine("#include <winrt/base_macros.h>");
+            }
+            if (!String.IsNullOrEmpty(globalIncludes))
+            {
+                text.AppendLine(globalIncludes);
             }
             text.AppendLine("// Undefine GetCurrentTime macro to prevent");
             text.AppendLine("// conflict with Storyboard::GetCurrentTime");

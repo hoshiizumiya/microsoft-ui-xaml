@@ -162,13 +162,10 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                     model.NeededCppWinRTProjectionNamespaces,
                     importedModules,
                     includeWindows: codeInfo.IsApplication || localHeaders.Length != 0,
-                    implementationModule: implementationModule);
-                if (implementationModule != null && localHeaders.Length != 0)
-                {
-                    localHeaders = "extern \"C++\"\n{\n" + localHeaders + "\n}";
-                }
+                    implementationModule: implementationModule,
+                    globalIncludes: implementationModule == null ? null : localHeaders);
                 string source = preamble.TrimEnd() + "\n\n"
-                    + (localHeaders.Length == 0 ? String.Empty : localHeaders + "\n\n")
+                    + (implementationModule == null && localHeaders.Length != 0 ? localHeaders + "\n\n" : String.Empty)
                     + code.TrimEnd() + "\n";
                 retList.Add(new FileNameAndContentPair(
                     codeInfo.BaseFileName + ".xaml.g.cpp",
