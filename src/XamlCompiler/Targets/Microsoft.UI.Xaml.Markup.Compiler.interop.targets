@@ -215,9 +215,9 @@ Licensed under the MIT License. See LICENSE in the project root for license info
                Condition="'$(_XamlUseModuleTaskHost)' != 'true'" />
     <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.CompileXaml" AssemblyFile="$(XamlCompilerTaskPath)"
                TaskFactory="TaskHostFactory" Override="true" Condition="'$(_XamlUseModuleTaskHost)' == 'true'" />
-    <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.ResolveXamlCppWinRTApplication" AssemblyFile="$(XamlCompilerTaskPath)"
+    <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.ResolveXamlCppWinRTCodeBehind" AssemblyFile="$(XamlCompilerTaskPath)"
                Condition="'$(_XamlUseModuleTaskHost)' != 'true'" />
-    <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.ResolveXamlCppWinRTApplication" AssemblyFile="$(XamlCompilerTaskPath)"
+    <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.ResolveXamlCppWinRTCodeBehind" AssemblyFile="$(XamlCompilerTaskPath)"
                TaskFactory="TaskHostFactory" Condition="'$(_XamlUseModuleTaskHost)' == 'true'" />
     <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.AddDefaultXamlLinkMetadata"   AssemblyFile="$(XamlCompilerTaskPath)" />
     <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.GetXamlCppIncludeDirectories" AssemblyFile="$(XamlCompilerTaskPath)" />
@@ -398,6 +398,22 @@ Licensed under the MIT License. See LICENSE in the project root for license info
     </Target>
 
     <!-- A copy of the first pass, without the WarningLevel manipulation -->
+    <!-- Pass 1 declares :Xaml before the VC scanner can compile the authored primary interface. -->
+    <Target Name="XamlCppWinRTPreparePageLayout" BeforeTargets="MarkupCompilePass1;DesignTimeMarkupCompilationCT">
+        <ItemGroup Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true' and '$(CppWinRTXamlCodeBehindPartitions)' == 'true'">
+            <_XamlEarlyCodeBehindInterfaces Include="@(ClCompile)"
+                Condition="'%(ClCompile.ExcludedFromBuild)' != 'true' and '%(ClCompile.DependentUpon)' != '' and ('%(ClCompile.CompileAs)' == 'CompileAsCppModule' or '%(ClCompile.Extension)' == '.ixx' or '%(ClCompile.Extension)' == '.cppm')" />
+        </ItemGroup>
+        <ResolveXamlCppWinRTCodeBehind Condition="'@(_XamlEarlyCodeBehindInterfaces)' != ''"
+                Pages="@(Page)" Interfaces="@(_XamlEarlyCodeBehindInterfaces)" ProjectDirectory="$(MSBuildProjectDirectory)"
+                UsePagePartitions="true" LayoutOnly="true">
+            <Output TaskParameter="ResolvedPages" ItemName="_XamlPass1Pages" />
+        </ResolveXamlCppWinRTCodeBehind>
+        <ItemGroup Condition="'@(_XamlEarlyCodeBehindInterfaces)' == ''">
+            <_XamlPass1Pages Include="@(Page)" />
+        </ItemGroup>
+    </Target>
+
     <Target Name="DesignTimeMarkupCompilationCT"
           DependsOnTargets="$(MarkupCompilePass1DependsOn)"
           Condition="'@(Page)' != '' Or '@(ApplicationDefinition)' != '' " >
@@ -412,7 +428,7 @@ Licensed under the MIT License. See LICENSE in the project root for license info
                 LanguageSourceExtension="$(DefaultLanguageSourceExtension)"
                 Language="$(XamlLanguage)"
                 RootNamespace="$(RootNamespace)"
-                XamlPages="@(Page)"
+                XamlPages="@(_XamlPass1Pages)"
                 XamlApplications="@(ApplicationDefinition)"
                 PriIndexName="$(PriIndexName)"
                 ProjectName="$(XamlProjectName)"
@@ -466,7 +482,7 @@ Licensed under the MIT License. See LICENSE in the project root for license info
             LanguageSourceExtension="$(DefaultLanguageSourceExtension)"
             Language="$(XamlLanguage)"
             RootNamespace="$(RootNamespace)"
-            XamlPages="@(Page)"
+            XamlPages="@(_XamlPass1Pages)"
             XamlApplications="@(ApplicationDefinition)"
             PriIndexName="$(PriIndexName)"
             ProjectName="$(XamlProjectName)"
@@ -543,7 +559,7 @@ Licensed under the MIT License. See LICENSE in the project root for license info
                 LanguageSourceExtension="$(DefaultLanguageSourceExtension)"
                 Language="$(XamlLanguage)"
                 RootNamespace="$(RootNamespace)"
-                XamlPages="@(Page)"
+                XamlPages="@(_XamlPass1Pages)"
                 XamlApplications="@(ApplicationDefinition)"
                 PriIndexName="$(PriIndexName)"
                 ProjectName="$(XamlProjectName)"
@@ -597,7 +613,7 @@ Licensed under the MIT License. See LICENSE in the project root for license info
                 LanguageSourceExtension="$(DefaultLanguageSourceExtension)"
                 Language="$(XamlLanguage)"
                 RootNamespace="$(RootNamespace)"
-                XamlPages="@(Page)"
+                XamlPages="@(_XamlPass1Pages)"
                 XamlApplications="@(ApplicationDefinition)"
                 PriIndexName="$(PriIndexName)"
                 ProjectName="$(XamlProjectName)"
@@ -668,6 +684,7 @@ Licensed under the MIT License. See LICENSE in the project root for license info
       does not introduce a second ProjectReference protocol.
     -->
     <PropertyGroup>
+        <CppWinRTXamlCodeBehindPartitions Condition="'$(CppWinRTXamlCodeBehindPartitions)' == ''">false</CppWinRTXamlCodeBehindPartitions>
         <XamlCppWinRTModuleIfcDir Condition="'$(XamlCppWinRTModuleIfcDir)' == ''">$(IntDir)XamlModules\</XamlCppWinRTModuleIfcDir>
     </PropertyGroup>
 
@@ -715,7 +732,8 @@ Licensed under the MIT License. See LICENSE in the project root for license info
                 <CompileAs>CompileAsCppModule</CompileAs>
                 <ModulesSupported>true</ModulesSupported>
                 <PrecompiledHeader>NotUsing</PrecompiledHeader>
-                <ModuleOutputFile>$(XamlCppWinRTModuleIfcDir)%(_XamlUniqueInterfaces.XamlModuleName).ifc</ModuleOutputFile>
+                <!-- '-' is not a module identifier character and can safely encode the partition separator. -->
+                <ModuleOutputFile>$(XamlCppWinRTModuleIfcDir)$([System.String]::Copy('%(_XamlUniqueInterfaces.XamlModuleName)').Replace(':', '-')).ifc</ModuleOutputFile>
                 <ObjectFileName>$(XamlCppWinRTModuleIfcDir)%(_XamlUniqueInterfaces.XamlModuleRelativePath).obj</ObjectFileName>
                 <ModuleDependenciesFile>$(XamlCppWinRTModuleIfcDir)%(_XamlUniqueInterfaces.XamlModuleRelativePath).module.json</ModuleDependenciesFile>
                 <SourceDependenciesFile>$(XamlCppWinRTModuleIfcDir)%(_XamlUniqueInterfaces.XamlModuleRelativePath).source.json</SourceDependenciesFile>
@@ -736,7 +754,10 @@ Licensed under the MIT License. See LICENSE in the project root for license info
         </ReadLinesFromFile>
         <ItemGroup>
             <_XamlPreviousModules Remove="@(_XamlCurrentModules)" />
-            <_XamlStaleIfc Include="@(_XamlPreviousModules->'$(XamlCppWinRTModuleIfcDir)%(Identity).ifc');@(_XamlPreviousModules->'$(XamlCppWinRTModuleIfcDir)%(Identity).ifc.d.json')" />
+            <_XamlPreviousModules>
+                <IfcName>$([System.String]::Copy('%(_XamlPreviousModules.Identity)').Replace(':', '-')).ifc</IfcName>
+            </_XamlPreviousModules>
+            <_XamlStaleIfc Include="@(_XamlPreviousModules->'$(XamlCppWinRTModuleIfcDir)%(IfcName)');@(_XamlPreviousModules->'$(XamlCppWinRTModuleIfcDir)%(IfcName).d.json')" />
         </ItemGroup>
         <Delete Files="@(_XamlStaleIfc)" />
         <Copy SourceFiles="$(_XamlModuleGeneratedDir)XamlModules.list" DestinationFiles="$(XamlCppWinRTModuleIfcDir)modules.list" SkipUnchangedFiles="true" />
@@ -837,22 +858,26 @@ Licensed under the MIT License. See LICENSE in the project root for license info
         </ItemGroup>
 
         <ItemGroup>
-            <_XamlApplicationModuleInterfaces Include="@(ClCompile)"
+            <_XamlCodeBehindModuleInterfaces Include="@(ClCompile)"
                 Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true' and '%(ClCompile.CompileAs)' == 'CompileAsCppModule' and '%(ClCompile.ExcludedFromBuild)' != 'true' and '%(ClCompile.DependentUpon)' != ''" />
-            <_XamlPass2Applications Include="@(ApplicationDefinition)" Condition="'@(_XamlApplicationModuleInterfaces)' == ''" />
+            <_XamlPass2Applications Include="@(ApplicationDefinition)" Condition="'@(_XamlCodeBehindModuleInterfaces)' == ''" />
+            <_XamlPass2Pages Include="@(Page)" Condition="'@(_XamlCodeBehindModuleInterfaces)' == ''" />
         </ItemGroup>
-        <ResolveXamlCppWinRTApplication Condition="'@(_XamlApplicationModuleInterfaces)' != '' and '@(ApplicationDefinition)' != ''"
+        <ResolveXamlCppWinRTCodeBehind Condition="'@(_XamlCodeBehindModuleInterfaces)' != ''"
                 Applications="@(ApplicationDefinition)"
-                Interfaces="@(_XamlApplicationModuleInterfaces)"
-                ProjectDirectory="$(MSBuildProjectDirectory)">
+                Pages="@(Page)"
+                Interfaces="@(_XamlCodeBehindModuleInterfaces)"
+                ProjectDirectory="$(MSBuildProjectDirectory)"
+                UsePagePartitions="$(CppWinRTXamlCodeBehindPartitions)">
             <Output TaskParameter="ResolvedApplications" ItemName="_XamlPass2Applications" />
-        </ResolveXamlCppWinRTApplication>
+            <Output TaskParameter="ResolvedPages" ItemName="_XamlPass2Pages" />
+        </ResolveXamlCppWinRTCodeBehind>
 
         <CompileXaml Condition="'$(UseXamlCompilerExecutable)' != 'true'"
                 LanguageSourceExtension="$(DefaultLanguageSourceExtension)"
                 Language="$(XamlLanguage)"
                 RootNamespace="$(RootNamespace)"
-                XamlPages="@(Page)"
+                XamlPages="@(_XamlPass2Pages)"
                 XamlApplications="@(_XamlPass2Applications)"
                 SdkXamlPages="@(SdkXamlItems)"
                 PriIndexName="$(PriIndexName)"
@@ -915,7 +940,7 @@ Licensed under the MIT License. See LICENSE in the project root for license info
             LanguageSourceExtension="$(DefaultLanguageSourceExtension)"
             Language="$(XamlLanguage)"
             RootNamespace="$(RootNamespace)"
-            XamlPages="@(Page)"
+            XamlPages="@(_XamlPass2Pages)"
             XamlApplications="@(_XamlPass2Applications)"
             SdkXamlPages="@(SdkXamlItems)"
             PriIndexName="$(PriIndexName)"

@@ -13,6 +13,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
         private List<ConnectionIdElement> _allConnectionIdElements;
         private List<ForwardDeclaringNamespace> _forwardDeclarations;
         private HashSet<string> _neededLocalXamlHeaderFiles = new HashSet<string>();
+        private HashSet<string> _neededLocalXamlImplementationModules = new HashSet<string>(StringComparer.Ordinal);
         private List<string> _neededCppWinRTProjectionNamespaces = new List<string>();
         private bool _neededXamlHeaderFilesCalculated = false;
         private string _checksumAlgorithmGuid;
@@ -117,6 +118,15 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                     namespaces.Add(KnownNamespaces.WindowsXamlInterop);
                 }
                 return namespaces.OrderBy(ns => ns, StringComparer.Ordinal);
+            }
+        }
+
+        public IEnumerable<string> NeededLocalXamlImplementationModules
+        {
+            get
+            {
+                EnsureNeededXamlHeaderFilesCalculated();
+                return _neededLocalXamlImplementationModules;
             }
         }
 
@@ -229,8 +239,26 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
         {
             HashSet<string> neededCppWinRTProjectionNamespaces;
 
+            void addLocalImplementationModule(string className)
+            {
+                if (className != null && ProjectInfo.ClassToImplementationModuleMap.TryGetValue(className, out var moduleName))
+                {
+                    _neededLocalXamlImplementationModules.Add(moduleName);
+                }
+            }
+
+            void addLocalXamlDependency(string className)
+            {
+                addLocalImplementationModule(className);
+                if (ProjectInfo.ClassToHeaderFileMap.TryGetValue(className, out var headerFile))
+                {
+                    _neededLocalXamlHeaderFiles.Add(headerFile);
+                }
+            }
+
             void addCppWinRTProjectionForTypeIfNecessary(Type type, string unresolvedNamespace = null)
             {
+                addLocalImplementationModule(type?.FullName);
                 foreach (var projectionNamespace in CppWinRTProjectionDependency.GetNamespaces(type, unresolvedNamespace))
                 {
                     neededCppWinRTProjectionNamespaces.Add(projectionNamespace);
@@ -252,11 +280,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                     KnownNamespaces.XamlMarkup,
                 };
 
-                string headerFile;
-                if (ProjectInfo.ClassToHeaderFileMap.TryGetValue(CodeInfo.ClassName.FullName, out headerFile))
-                {
-                    _neededLocalXamlHeaderFiles.Add(headerFile);
-                }
+                addLocalXamlDependency(CodeInfo.ClassName.FullName);
 
                 foreach (XamlFileCodeInfo fileCodeInfo in CodeInfo.PerXamlFileInfo)
                 {
@@ -278,10 +302,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                         // interface still spells the projected field type, so preserve that
                         // semantic dependency for named-module reachability.
                         addCppWinRTProjectionForTypeIfNecessary(fieldData.FieldXamlType?.UnderlyingType, fieldData.FieldTypePath);
-                        if (ProjectInfo.ClassToHeaderFileMap.TryGetValue(fieldData.FieldTypeName, out headerFile))
-                        {
-                            _neededLocalXamlHeaderFiles.Add(headerFile);
-                        }
+                        addLocalXamlDependency(fieldData.FieldTypeName);
                     }
 
                     // iterate over all the events
@@ -293,17 +314,11 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                         {
                             // Event handler type (e.g. RoutedEventHandler)
                             addCppWinRTProjectionForTypeIfNecessary(xamlEvent.EventType?.UnderlyingType);
-                            if (ProjectInfo.ClassToHeaderFileMap.TryGetValue(xamlEvent.EventType.StandardName, out headerFile))
-                            {
-                                _neededLocalXamlHeaderFiles.Add(headerFile);
-                            }
+                            addLocalXamlDependency(xamlEvent.EventType.StandardName);
 
                             // Event's declaring type (e.g. MUXC.Primitives.ButtonBase)
                             addCppWinRTProjectionForTypeIfNecessary(xamlEvent.DeclaringType?.UnderlyingType);
-                            if (ProjectInfo.ClassToHeaderFileMap.TryGetValue(xamlEvent.DeclaringType.StandardName, out headerFile))
-                            {
-                                _neededLocalXamlHeaderFiles.Add(headerFile);
-                            }
+                            addLocalXamlDependency(xamlEvent.DeclaringType.StandardName);
                         }
                     }
 

@@ -62,7 +62,7 @@
     <Compile Include="BuildTasks\AddDefaultXamlLinkMetadata.cs" />
     <Compile Include="BuildTasks\CompileXaml.cs" />
     <Compile Include="BuildTasks\GetXamlCppIncludeDirectories.cs" />
-    <Compile Include="BuildTasks\ResolveXamlCppWinRTApplication.cs" />
+    <Compile Include="BuildTasks\ResolveXamlCppWinRTCodeBehind.cs" />
     <Compile Include="BuildTasks\Utilities\MSBuildLogger.cs" />
     <Compile Include="BuildTasks\Utilities\VsMSBuildFileManagerHostObjectWrapper.cs" Condition="'$(TargetFramework)' == 'net472'" />
   </ItemGroup>

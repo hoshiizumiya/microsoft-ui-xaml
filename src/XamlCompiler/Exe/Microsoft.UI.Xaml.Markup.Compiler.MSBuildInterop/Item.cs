@@ -24,5 +24,6 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.MSBuildInterop
         string MSBuild_XamlResourceMapName { get; }
         string MSBuild_XamlComponentResourceLocation { get; }
         string MSBuild_XamlImplementationModule { get; }
+        bool UseCodeBehindPartition { get; }
     }
 }
