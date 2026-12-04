@@ -664,12 +664,15 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             }
         }
 
-        internal void ReportExistingGeneratedCodeFile(string targetFolder, string codeFileName)
+        private void ReportExistingGeneratedCodeFile(string targetFolder, string codeFileName, bool useCodeBehindPartition)
         {
             string srcOutputFileName1 = Path.Combine(targetFolder, codeFileName + Language.Pass1Extension);
             if (Language.IsNative)
             {
-                _generatedCodeFiles.Add(srcOutputFileName1);
+                if (!useCodeBehindPartition)
+                {
+                    _generatedCodeFiles.Add(srcOutputFileName1);
+                }
                 if (!IsPass1 && Language.Name == ProgrammingLanguage.CppWinRT && BuildXamlModules)
                 {
                     // Module-mode page implementations use a dedicated .xaml.g.cpp
@@ -825,8 +828,15 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                     string path = Path.Combine(codeFile.TargetFolderFullPath, codeFile.BaseFileName + ".xaml.g.ixx");
                     activePaths.Add(path);
                     string className = codeFile.XamlTaskItems.First().ClassFullName;
+                    bool useCodeBehindPartition = partitionedClasses.Contains(className);
                     GeneratedModuleNames[path] = CppWinRTProjectionDependency.GetXamlDeclarationModuleName(
-                        RootNamespace, className, partitionedClasses.Contains(className));
+                        RootNamespace, className, useCodeBehindPartition);
+                    if (useCodeBehindPartition)
+                    {
+                        string codeFilePrefix = Path.Combine(codeFile.TargetFolderFullPath, codeFile.BaseFileName);
+                        DeleteGeneratedCodeFileAndBackup(codeFilePrefix + Language.Pass1Extension);
+                        DeleteGeneratedCodeFileAndBackup(codeFilePrefix + Language.Pass2Extension);
+                    }
                     if (File.Exists(path) && !_generatedCodeFiles.Contains(path))
                     {
                         _generatedCodeFiles.Add(path);
@@ -882,6 +892,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                 modules.Add(rootModule);
                 modules.AddRange(classNames.Select(name => CppWinRTProjectionDependency.GetXamlDeclarationModuleName(
                     RootNamespace, name, partitionedClasses.Contains(name))));
+                modules.AddRange(classNames.Where(partitionedClasses.Contains)
+                    .Select(CppWinRTProjectionDependency.GetCppWinRTProducerModuleName));
 
                 // Delete obsolete support-module artifacts from earlier revisions.
                 DeleteGeneratedCodeFileAndBackup(Path.Combine(OutputFolderFullpath, "Application_Xaml.Support.g.ixx"));
@@ -924,7 +936,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                     continue;
                 }
 
-                ReportExistingGeneratedCodeFile(codeGenFile.TargetFolderFullPath, codeGenFile.BaseFileName);
+                bool useCodeBehindPartition = BuildXamlModules && codeGenFile.XamlTaskItems.Any(item => item.UseCodeBehindPartition);
+                ReportExistingGeneratedCodeFile(codeGenFile.TargetFolderFullPath, codeGenFile.BaseFileName, useCodeBehindPartition);
             }
 
             foreach (TaskItemFilename tif in SourceFileManager.ProjectXamlTaskItems)
@@ -1065,10 +1078,13 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                 var partitionedClasses = GetPartitionedXamlClassNames();
                 foreach (var item in SourceFileManager.ProjectXamlTaskItems)
                 {
+                    bool useCodeBehindPartition = !String.IsNullOrEmpty(item.ClassFullName) && partitionedClasses.Contains(item.ClassFullName);
                     if ((!ShouldSuppressPageCodeGen() || item.IsApplication) && !String.IsNullOrWhiteSpace(item.ClassFullName) &&
                         (!previousModules.Contains(CppWinRTProjectionDependency.GetXamlDeclarationModuleName(
-                            RootNamespace, item.ClassFullName, partitionedClasses.Contains(item.ClassFullName))) ||
-                         !File.Exists(item.GeneratedCodePathPrefix + ".xaml.g.ixx")))
+                            RootNamespace, item.ClassFullName, useCodeBehindPartition)) ||
+                         !File.Exists(item.GeneratedCodePathPrefix + ".xaml.g.ixx") ||
+                         (useCodeBehindPartition && (!previousModules.Contains(CppWinRTProjectionDependency.GetCppWinRTProducerModuleName(item.ClassFullName)) ||
+                             File.Exists(item.GeneratedCodePathPrefix + Language.Pass1Extension)))))
                     {
                         item.IsForcedOutOfDate = true;
                     }
@@ -3210,7 +3226,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                     .Where(item => !String.IsNullOrEmpty(item.ImplementationModule))
                     .OrderBy(item => item.XamlGivenPath, StringComparer.Ordinal)
                     .Select(item => item.XamlGivenPath + "\t" + item.ImplementationModule +
-                        (item.UseCodeBehindPartition ? "\t:Xaml" : String.Empty)))
+                        (item.UseCodeBehindPartition ? "\t:Xaml implementation unit" : String.Empty)))
                 : String.Empty;
             bool changed = !String.Equals(SaveState.CppWinRTImplementationModules ?? String.Empty, modules, StringComparison.Ordinal);
             SaveState.CppWinRTImplementationModules = modules;

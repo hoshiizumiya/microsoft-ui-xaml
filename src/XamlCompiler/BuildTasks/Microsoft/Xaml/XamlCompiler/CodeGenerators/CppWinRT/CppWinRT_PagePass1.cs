@@ -68,16 +68,19 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
             this.Write("\r\nXAML_EXPORT namespace winrt::");
             this.Write(this.ToStringHelper.ToStringWithCulture(Colonize(Model.CodeInfo.ClassName.Namespace)));
             this.Write("::implementation\r\n{\r\n");
-  if (Model.CodeInfo.HasInComponentBase) { 
+  if (!ProjectInfo.BuildXamlModules) {
+        if (Model.CodeInfo.HasInComponentBase) {
             this.Write("    template <typename D, typename B, typename... I>\r\n    struct ");
             this.Write(this.ToStringHelper.ToStringWithCulture(Model.CodeInfo.ClassName.ShortName));
             this.Write("_base;\r\n");
-  } else { 
+      } else {
             this.Write("    template <typename D, typename... I>\r\n    struct ");
             this.Write(this.ToStringHelper.ToStringWithCulture(Model.CodeInfo.ClassName.ShortName));
             this.Write("_base;\r\n");
-  } 
-            this.Write("\r\n    using IInspectable = ");
+      }
+            this.Write("\r\n");
+  }
+            this.Write("    using IInspectable = ");
             this.Write(this.ToStringHelper.ToStringWithCulture(Projection(KnownNamespaces.WindowsFoundation)));
             this.Write("::IInspectable;\r\n\r\n    template <typename D, typename ... I>\r\n    struct ");
             this.Write(this.ToStringHelper.ToStringWithCulture(Model.CodeInfo.ClassName.ShortName));

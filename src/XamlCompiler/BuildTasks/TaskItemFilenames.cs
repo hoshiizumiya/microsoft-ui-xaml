@@ -134,10 +134,15 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             _outputFileIsZeroLength = true;
 
             // Default is <Xaml_File_Name>.g.(i.)cs : To handle Resource Dictionaries that have no classes, and thus have empty GeneratedCodePathPrefixes
-            string generatedFileFullPath = Path.Combine(TargetFolder, FileNameNoExtension + this._srcMgr.GeneratedFileExtension);
+            string extension = _srcMgr.GeneratedFileExtension;
+            if (_srcMgr.BuildCppWinRTModules && UseCodeBehindPartition && !String.IsNullOrEmpty(ClassFullName))
+            {
+                extension = _srcMgr.IsPass1 ? ".xaml.g.ixx" : ".xaml.g.cpp";
+            }
+            string generatedFileFullPath = Path.Combine(TargetFolder, FileNameNoExtension + extension);
             if (!String.IsNullOrEmpty(this.GeneratedCodePathPrefix))
             {
-                generatedFileFullPath = this.GeneratedCodePathPrefix + this._srcMgr.GeneratedFileExtension;
+                generatedFileFullPath = this.GeneratedCodePathPrefix + extension;
             }
 
             if (File.Exists(generatedFileFullPath))

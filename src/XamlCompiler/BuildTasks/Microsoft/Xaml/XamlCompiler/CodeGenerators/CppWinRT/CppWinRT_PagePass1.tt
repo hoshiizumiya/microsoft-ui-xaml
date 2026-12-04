@@ -50,14 +50,16 @@ XAML_EXPORT namespace winrt::<#=Colonize(baseTypeNamespace)#>::implementation
 
 XAML_EXPORT namespace winrt::<#=Colonize(Model.CodeInfo.ClassName.Namespace)#>::implementation
 {
-<#  if (Model.CodeInfo.HasInComponentBase) { #>
+<#  if (!ProjectInfo.BuildXamlModules) {
+        if (Model.CodeInfo.HasInComponentBase) { #>
     template <typename D, typename B, typename... I>
     struct <#=Model.CodeInfo.ClassName.ShortName#>_base;
-<#  } else { #>
+<#      } else { #>
     template <typename D, typename... I>
     struct <#=Model.CodeInfo.ClassName.ShortName#>_base;
-<#  } #>
+<#      } #>
 
+<#  } #>
     using IInspectable = <#=Projection(KnownNamespaces.WindowsFoundation)#>::IInspectable;
 
     template <typename D, typename ... I>
