@@ -358,7 +358,14 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
 
                         if (bindPathStep is DependencyPropertyStep dependencyPropertyStep)
                         {
-                            addCppWinRTProjectionForTypeIfNecessary(dependencyPropertyStep.OwnerType?.UnderlyingType);
+                            var ownerType = dependencyPropertyStep.OwnerType?.UnderlyingType;
+                            addCppWinRTProjectionForTypeIfNecessary(ownerType);
+                            if (ProjectInfo.BuildXamlModules && ownerType?.FullName != null)
+                            {
+                                // Binding listeners refer directly to local implementations
+                                // when fetching a dependency property's static identifier.
+                                addLocalXamlDependency(ownerType.FullName);
+                            }
                         }
 
                         if (bindPathStep is FunctionStep functionStep)
