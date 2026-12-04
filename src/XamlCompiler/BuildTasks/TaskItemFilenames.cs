@@ -35,6 +35,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
 
         public string XamlResourceMapName { get; private set; }
         public string XamlComponentResourceLocation { get; private set; }
+        public string ImplementationModule { get; }
+        public bool UseCodeBehindPartition { get; }
 
         private bool _outputFileIsZeroLength;
         private bool _xbfFileIsZeroLength;
@@ -48,6 +50,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
 
             XamlResourceMapName = item.MSBuild_XamlResourceMapName;
             XamlComponentResourceLocation = item.MSBuild_XamlComponentResourceLocation;
+            ImplementationModule = item.MSBuild_XamlImplementationModule?.Trim();
+            UseCodeBehindPartition = item.UseCodeBehindPartition && !isApplication && !isSdkXaml;
 
             // If there is a "Link" attribute use that, otherwise use the ItemSpec
             // The Link property is where the file "appears" to live.

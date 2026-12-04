@@ -46,7 +46,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
 
         // Properties only relevent for C++
         public Dictionary<String, String> ClassToHeaderFileMap { get; set; }
-        public string CppWinRTApplicationImplementationModule { get; set; }
+        public Dictionary<String, String> ClassToImplementationModuleMap { get; set; } = new Dictionary<string, string>();
+        public HashSet<string> PartitionedXamlClasses { get; } = new HashSet<string>(StringComparer.Ordinal);
 
         public string GenXbf32Path { get; set; }
         public string GenXbf64Path { get; set; }

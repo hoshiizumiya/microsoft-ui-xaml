@@ -177,10 +177,6 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
         public bool EnableBindingDiagnostics { get; private set; }
         public bool BuildXamlModules { get; private set; }
 
-        private string CppWinRTApplicationImplementationModule =>
-            BuildXamlModules && Language.Name == ProgrammingLanguage.CppWinRT
-                ? XamlApplications?.FirstOrDefault()?.MSBuild_XamlImplementationModule?.Trim() ?? String.Empty
-                : String.Empty;
 
         // Controls whether or not usage of features (platform API, x:Bind functionality,
         // conditional XAML, etc.) should be validated against TargetPlatformMinVersion
@@ -815,6 +811,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             bool buildModules = BuildXamlModules && SourceFileManager.ProjectXamlTaskItems.Any();
             var activePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var modules = new List<string>();
+            var partitionedClasses = GetPartitionedXamlClassNames();
             string rootModule = CppWinRTProjectionDependency.GetXamlPrimaryModuleName(RootNamespace);
             if (buildModules)
             {
@@ -827,7 +824,9 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
 
                     string path = Path.Combine(codeFile.TargetFolderFullPath, codeFile.BaseFileName + ".xaml.g.ixx");
                     activePaths.Add(path);
-                    GeneratedModuleNames[path] = CppWinRTProjectionDependency.GetXamlClassModuleName(RootNamespace, codeFile.XamlTaskItems.First().ClassFullName);
+                    string className = codeFile.XamlTaskItems.First().ClassFullName;
+                    GeneratedModuleNames[path] = CppWinRTProjectionDependency.GetXamlDeclarationModuleName(
+                        RootNamespace, className, partitionedClasses.Contains(className));
                     if (File.Exists(path) && !_generatedCodeFiles.Contains(path))
                     {
                         _generatedCodeFiles.Add(path);
@@ -868,7 +867,10 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                 // There is deliberately no Application_Xaml.Support contract.
                 var shared = new List<FileNameAndContentPair>
                 {
-                    new FileNameAndContentPair("Application_Xaml.g.ixx", CppWinRTProjectionDependency.WriteAggregator(RootNamespace, classNames))
+                    // Page partitions are reached through their authored primary interfaces.
+                    // The declaration aggregator must not introduce a dependency on those interfaces.
+                    new FileNameAndContentPair("Application_Xaml.g.ixx", CppWinRTProjectionDependency.WriteAggregator(
+                        RootNamespace, classNames.Where(name => !partitionedClasses.Contains(name))))
                 };
                 WriteOutputFilesToDisk(shared, OutputFolderFullpath, true);
                 string aggregatorPath = Path.Combine(OutputFolderFullpath, "Application_Xaml.g.ixx");
@@ -878,7 +880,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                 }
                 GeneratedModuleNames[aggregatorPath] = rootModule;
                 modules.Add(rootModule);
-                modules.AddRange(classNames.Select(name => CppWinRTProjectionDependency.GetXamlClassModuleName(RootNamespace, name)));
+                modules.AddRange(classNames.Select(name => CppWinRTProjectionDependency.GetXamlDeclarationModuleName(
+                    RootNamespace, name, partitionedClasses.Contains(name))));
 
                 // Delete obsolete support-module artifacts from earlier revisions.
                 DeleteGeneratedCodeFileAndBackup(Path.Combine(OutputFolderFullpath, "Application_Xaml.Support.g.ixx"));
@@ -1059,10 +1062,12 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             {
                 string manifest = Path.Combine(OutputFolderFullpath, "XamlModules.list");
                 var previousModules = new HashSet<string>(File.Exists(manifest) ? File.ReadAllLines(manifest) : Array.Empty<string>(), StringComparer.Ordinal);
+                var partitionedClasses = GetPartitionedXamlClassNames();
                 foreach (var item in SourceFileManager.ProjectXamlTaskItems)
                 {
                     if ((!ShouldSuppressPageCodeGen() || item.IsApplication) && !String.IsNullOrWhiteSpace(item.ClassFullName) &&
-                        (!previousModules.Contains(CppWinRTProjectionDependency.GetXamlClassModuleName(RootNamespace, item.ClassFullName)) ||
+                        (!previousModules.Contains(CppWinRTProjectionDependency.GetXamlDeclarationModuleName(
+                            RootNamespace, item.ClassFullName, partitionedClasses.Contains(item.ClassFullName))) ||
                          !File.Exists(item.GeneratedCodePathPrefix + ".xaml.g.ixx")))
                     {
                         item.IsForcedOutOfDate = true;
@@ -1101,16 +1106,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             bool didFeatureCtrlFlagsChange = DidFeatureControlFlagsChange();
             bool didCodeGenerationCtrlFlagsChange = DidCodeGenerationControlFlagsChange();
             bool didXamlOptionalChangesChange = DidXamlOptionalChangesChange();
-            // The authored module is only consumed by Pass 2. Keep its last value until that pass runs.
-            string applicationImplementationModule = CppWinRTApplicationImplementationModule;
-            bool didApplicationImplementationModuleChange = !IsPass1 && !String.Equals(
-                SaveState.CppWinRTApplicationImplementationModule ?? String.Empty,
-                applicationImplementationModule, StringComparison.Ordinal);
-            if (didApplicationImplementationModuleChange)
-            {
-                SaveState.CppWinRTApplicationImplementationModule = applicationImplementationModule;
-            }
-            if (didXamlOptionalChangesChange || didApplicationImplementationModuleChange)
+            bool didImplementationModulesChange = !IsPass1 && DidImplementationModulesChange();
+            if (didXamlOptionalChangesChange)
             {
                 SourceFileManager.MarkApplicationFilesDirty();
             }
@@ -1120,7 +1117,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
 
             if (!xamlTypeInfoNeeded && !didAssembliesChange && !didFeatureCtrlFlagsChange &&
                 !didCodeGenerationCtrlFlagsChange && !didXamlOptionalChangesChange && !didProjectXamlItemsChange &&
-                !didApplicationImplementationModuleChange)
+                !didImplementationModulesChange)
             {
                 bool haveGeneratedPass2CodeFiles = ShortcutBackupRestoreGeneratedPass2Files_WhenNothingExternalHasChanged();
                 bool xamlFilesChanged = DidXAMLFilesChange();
@@ -1183,7 +1180,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                     // the file itself is different. Some of the feature ctrl flags will cause different code to be generated
                     // on a per page basis (i.e. EnableXBindDiagnostics), while others will only affect app.xaml (i.e. EnableWin32CodeGen).
                     // But we'll be conservative and just assume that all files need to regenerate if the flags have changed
-                    bool forceRegenerate = didAssembliesChange || didFeatureCtrlFlagsChange || didCodeGenerationCtrlFlagsChange || didProjectXamlItemsChange;
+                    bool forceRegenerate = didAssembliesChange || didFeatureCtrlFlagsChange ||
+                        didCodeGenerationCtrlFlagsChange || didProjectXamlItemsChange || didImplementationModulesChange;
                     if (IsPass1 && !tif.OutOfDate() && !forceRegenerate)
                     {
                         // If the file is up to date then report the existing "on disk" generated
@@ -2298,8 +2296,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             XamlProjectInfo projectInfo = GetBasicProjectInfo();
 
             projectInfo.IsCLSCompliant = _localAssembly != null && _localAssembly.IsClsCompliant();
-            projectInfo.ClassToHeaderFileMap = GetClassToHeaderFileMap(); // Populated only for C++ pass 2, otherwise empty.
-            projectInfo.CppWinRTApplicationImplementationModule = CppWinRTApplicationImplementationModule;
+            projectInfo.ClassToImplementationModuleMap = GetClassToImplementationModuleMap(projectInfo.PartitionedXamlClasses);
+            projectInfo.ClassToHeaderFileMap = GetClassToHeaderFileMap(projectInfo.ClassToImplementationModuleMap);
             projectInfo.AdditionalXamlTypeInfoIncludes = GetAdditionalXamlTypeInfoIncludes();
             projectInfo.IsInputValidationEnabled = TypeExists(KnownTypes.IInputValidationControl, _loadedAssemblies);
             return projectInfo;
@@ -3204,7 +3202,75 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                 });
         }
 
-        private Dictionary<String, String> GetClassToHeaderFileMap()
+        private bool DidImplementationModulesChange()
+        {
+            // These associations affect Pass 2 code even when the XAML files and WinMD are unchanged.
+            string modules = BuildXamlModules && Language.Name == ProgrammingLanguage.CppWinRT
+                ? String.Join("\n", SourceFileManager.ProjectXamlTaskItems
+                    .Where(item => !String.IsNullOrEmpty(item.ImplementationModule))
+                    .OrderBy(item => item.XamlGivenPath, StringComparer.Ordinal)
+                    .Select(item => item.XamlGivenPath + "\t" + item.ImplementationModule +
+                        (item.UseCodeBehindPartition ? "\t:Xaml" : String.Empty)))
+                : String.Empty;
+            bool changed = !String.Equals(SaveState.CppWinRTImplementationModules ?? String.Empty, modules, StringComparison.Ordinal);
+            SaveState.CppWinRTImplementationModules = modules;
+            return changed;
+        }
+
+        private HashSet<string> GetPartitionedXamlClassNames()
+        {
+            return new HashSet<string>(SourceFileManager.ProjectXamlTaskItems
+                .Where(item => item.UseCodeBehindPartition && !String.IsNullOrEmpty(item.ClassFullName))
+                .Select(item => item.ClassFullName), StringComparer.Ordinal);
+        }
+
+        private Dictionary<string, string> GetClassToImplementationModuleMap(ISet<string> partitionedClasses)
+        {
+            var modules = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (!BuildXamlModules || Language.Name != ProgrammingLanguage.CppWinRT)
+            {
+                return modules;
+            }
+
+            foreach (var item in SourceFileManager.ProjectXamlTaskItems.Where(
+                item => item.UseCodeBehindPartition || (!IsPass1 && !String.IsNullOrEmpty(item.ImplementationModule))))
+            {
+                string className;
+                using (var reader = TaskFileService.GetFileContents(item.SourceXamlFullPath))
+                {
+                    className = XamlNodeStreamHelper.ReadXClassFromXamlFileStream(reader, _schemaContext);
+                }
+                if (String.IsNullOrEmpty(className))
+                {
+                    continue;
+                }
+
+                if (item.UseCodeBehindPartition)
+                {
+                    partitionedClasses.Add(className);
+                    string expectedModule = CppWinRTProjectionDependency.GetCodeBehindPrimaryModuleName(className);
+                    if (!IsPass1 && !String.Equals(item.ImplementationModule, expectedModule, StringComparison.Ordinal))
+                    {
+                        LogError_XamlInternalError(new InvalidOperationException(
+                            $"The code-behind interface for '{className}' must declare the primary module '{expectedModule}' and re-export its :Xaml partition."), item.SourceXamlFullPath);
+                    }
+                }
+
+                if (IsPass1)
+                {
+                    continue;
+                }
+
+                if (modules.TryGetValue(className, out var previous) && !String.Equals(previous, item.ImplementationModule, StringComparison.Ordinal))
+                {
+                    LogError_XamlInternalError(new InvalidOperationException($"XAML class '{className}' has multiple C++ implementation modules."), item.SourceXamlFullPath);
+                }
+                modules[className] = item.ImplementationModule;
+            }
+            return modules;
+        }
+
+        private Dictionary<String, String> GetClassToHeaderFileMap(Dictionary<string, string> implementationModules)
         {
             Dictionary<String, String> className2headerMap = new Dictionary<string, String>();
 
@@ -3221,11 +3287,6 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             var projectXamlPaths = new HashSet<string>(
                 SourceFileManager.ProjectXamlTaskItems.Select(item => Path.GetFullPath(item.SourceXamlFullPath)),
                 StringComparer.OrdinalIgnoreCase);
-            if (!String.IsNullOrEmpty(CppWinRTApplicationImplementationModule))
-            {
-                var application = SourceFileManager.ProjectXamlTaskItems.First(item => item.IsApplication);
-                projectXamlPaths.Remove(application.SourceXamlFullPath);
-            }
 
             // ClInclude is the '.h' files.  (the '.cpp' files are in ClCompile)
             foreach (var item in ClIncludeFiles)
@@ -3270,7 +3331,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                                 // No need to load the full DOM.  The x:Class is very near the top so read the x:Class as simply as possible.
                                 classFullName = XamlNodeStreamHelper.ReadXClassFromXamlFileStream(fileReader, _schemaContext);
                             }
-                            if (classFullName != null)
+                            if (classFullName != null && !implementationModules.ContainsKey(classFullName))
                             {
                                 // Compute and store the path to the XAML control's header file.
                                 // This takes the project's AdditionalIncludeDirectories into account when computing the path

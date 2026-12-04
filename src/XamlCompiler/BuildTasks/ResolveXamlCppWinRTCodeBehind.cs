@@ -12,10 +12,13 @@ using Microsoft.Build.Utilities;
 
 namespace Microsoft.UI.Xaml.Markup.Compiler.Tasks
 {
-    public sealed class ResolveXamlCppWinRTApplication : Task
+    public sealed class ResolveXamlCppWinRTCodeBehind : Task
     {
         public ITaskItem[] Applications { get; set; } = Array.Empty<ITaskItem>();
+        public ITaskItem[] Pages { get; set; } = Array.Empty<ITaskItem>();
         public ITaskItem[] Interfaces { get; set; } = Array.Empty<ITaskItem>();
+        public bool UsePagePartitions { get; set; }
+        public bool LayoutOnly { get; set; }
 
         [Required]
         public string ProjectDirectory { get; set; }
@@ -23,9 +26,12 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.Tasks
         [Output]
         public ITaskItem[] ResolvedApplications { get; set; }
 
+        [Output]
+        public ITaskItem[] ResolvedPages { get; set; }
+
         public override bool Execute()
         {
-            var modulesByApplication = new Dictionary<string, List<ITaskItem>>(StringComparer.OrdinalIgnoreCase);
+            var modulesByXaml = new Dictionary<string, List<ITaskItem>>(StringComparer.OrdinalIgnoreCase);
             foreach (var source in Interfaces)
             {
                 var dependentUpon = source.GetMetadata("DependentUpon");
@@ -40,19 +46,28 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.Tasks
                     directory = Path.GetDirectoryName(source.GetMetadata("FullPath"));
                 }
                 var xaml = Path.GetFullPath(Path.Combine(ProjectDirectory, directory, Path.GetFileName(dependentUpon)));
-                if (!modulesByApplication.TryGetValue(xaml, out var modules))
+                if (!modulesByXaml.TryGetValue(xaml, out var modules))
                 {
                     modules = new List<ITaskItem>();
-                    modulesByApplication.Add(xaml, modules);
+                    modulesByXaml.Add(xaml, modules);
                 }
                 modules.Add(source);
             }
 
-            ResolvedApplications = Applications.Select(application =>
+            ITaskItem resolve(ITaskItem xaml, bool usePartition)
             {
-                var result = new TaskItem(application);
-                if (modulesByApplication.TryGetValue(application.GetMetadata("FullPath"), out var modules))
+                var result = new TaskItem(xaml);
+                if (modulesByXaml.TryGetValue(xaml.GetMetadata("FullPath"), out var modules))
                 {
+                    if (usePartition)
+                    {
+                        result.SetMetadata("_XamlUseCodeBehindPartition", "true");
+                    }
+                    if (LayoutOnly)
+                    {
+                        return result;
+                    }
+
                     var primaryModuleNames = modules.Select(GetModuleName)
                         .Where(name => !String.IsNullOrEmpty(name) && !name.Contains(":"))
                         .Distinct(StringComparer.Ordinal)
@@ -64,12 +79,14 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.Tasks
                     else
                     {
                         Log.LogError("Expected one primary C++ module interface associated with '{0}', but found {1}.",
-                            application.ItemSpec, primaryModuleNames.Length);
+                            xaml.ItemSpec, primaryModuleNames.Length);
                     }
                 }
-                return (ITaskItem)result;
-            }).ToArray();
+                return result;
+            }
 
+            ResolvedApplications = Applications.Select(app => resolve(app, false)).ToArray();
+            ResolvedPages = Pages.Select(page => resolve(page, UsePagePartitions)).ToArray();
             return !Log.HasLoggedErrors;
         }
 

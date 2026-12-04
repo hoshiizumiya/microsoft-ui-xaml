@@ -42,6 +42,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.MSBuildInterop
             MSBuild_XamlResourceMapName = item?.GetMetadata("XamlResourceMapName");
             MSBuild_XamlComponentResourceLocation = item?.GetMetadata("XamlComponentResourceLocation");
             MSBuild_XamlImplementationModule = item?.GetMetadata("_XamlImplementationModule");
+            UseCodeBehindPartition = String.Equals(item?.GetMetadata("_XamlUseCodeBehindPartition"), "true", StringComparison.OrdinalIgnoreCase);
         }
 
         public string DependentUpon { get; set; }
@@ -64,5 +65,6 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.MSBuildInterop
 
         public string MSBuild_XamlComponentResourceLocation { get; set; }
         public string MSBuild_XamlImplementationModule { get; set; }
+        public bool UseCodeBehindPartition { get; set; }
     }
 }
