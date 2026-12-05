@@ -277,6 +277,19 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                 + "// C++/WinRT probes for this companion before generating its legacy TypeT = Type_base fallback.\n");
         }
 
+        public static string WriteProducerBaseDeclaration(XamlClassCodeInfo codeInfo)
+        {
+            // The producer re-exports :Xaml and supplies the definition before the
+            // dependent base template is instantiated by the primary interface.
+            string classNamespace = codeInfo.ClassName.Namespace.Replace(".", "::");
+            string baseParameters = codeInfo.HasInComponentBase ? "typename D, typename B, typename... I" : "typename D, typename... I";
+            return $"export namespace winrt::{classNamespace}::implementation\n"
+                + "{\n"
+                + $"    template <{baseParameters}>\n"
+                + $"    struct {codeInfo.ClassName.ShortName}_base;\n"
+                + "}";
+        }
+
         public static string WriteSourceInterface(
             string moduleName,
             IEnumerable<string> namespaces,
@@ -285,7 +298,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
             IEnumerable<string> exportedModules = null,
             string cppWinRTProducerHeader = null,
             bool exportProjectionDependencies = true,
-            bool ownsPageDeclarations = false)
+            bool ownsPageDeclarations = false,
+            string producerBaseDeclaration = null)
         {
             var text = new StringBuilder();
             text.AppendLine(GeneratedFileHeader);
@@ -333,6 +347,11 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
             }
 
             text.AppendLine();
+            if (producerBaseDeclaration != null)
+            {
+                text.AppendLine(producerBaseDeclaration);
+                text.AppendLine();
+            }
             string declarations = PrepareDeclarationBody(generatedSource).Replace("\r\n", "\n")
                 .Replace(DeclarationExportGuard, String.Empty)
                 .Replace("#undef XAML_EXPORT", String.Empty);
