@@ -427,7 +427,7 @@
             {
 <#      foreach (BindPathStep step in bindUniverse.BindPathSteps.Values.Where(step => step.IsIncludedInUpdate == true)) { #>
 <#          foreach (var child in step.TrackingSteps.OfType<DependencyPropertyStep>()) { #>
-                if (sender == cacheDPC_<#=child.CodeName#><#= step is RootStep ? ".get()" : "" #> && <#=child.OwnerType.CppWinRTLocalElseRef()#>::<#=child.PropertyName#>Property() == prop)
+                if (sender == cacheDPC_<#=child.CodeName#><#= step is RootStep ? ".get()" : "" #> && <#=GetDependencyPropertyOwner(child)#>::<#=child.PropertyName#>Property() == prop)
                 {
                     auto obj = sender.as<<#=step.ValueType#>>();
 <#              PushIndent(Indent.TwoTabs);#>
@@ -700,7 +700,7 @@
             _bindingsTracking->UpdateCollectionChangedListener(<#=parameter#>, cacheCC_<#=step.CodeName#>, tokenCC_<#=step.CodeName#>);
 <#+             }#>
 <#+             foreach (var child in step.TrackingSteps.OfType<DependencyPropertyStep>()) { #>
-            _bindingsTracking->UpdateDependencyPropertyChangedListener(<#=parameter#>, <#=child.OwnerType.CppWinRTLocalElseRef()#>::<#=child.PropertyName#>Property(), cacheDPC_<#=child.CodeName#>, tokenDPC_<#=child.CodeName#>);
+            _bindingsTracking->UpdateDependencyPropertyChangedListener(<#=parameter#>, <#=GetDependencyPropertyOwner(child)#>::<#=child.PropertyName#>Property(), cacheDPC_<#=child.CodeName#>, tokenDPC_<#=child.CodeName#>);
 <#+             }#>
 <#+             Output_ApiInformationCall_Pop(step.ApiInformation, Indent.OneTab); #>
 <#+         }#>
