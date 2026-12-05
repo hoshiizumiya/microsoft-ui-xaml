@@ -1,0 +1,8 @@
+namespace ProducerProbe
+{
+    [default_interface]
+    runtimeclass Probe : Microsoft.UI.Xaml.Controls.Page
+    {
+        Probe();
+    }
+}
