@@ -620,7 +620,10 @@ namespace UnitTests
             if (lang == CodeGenLanguage.Cpp || lang == CodeGenLanguage.CppWinRT)
             {
                 cpx.ProjectInfo.ClassToHeaderFileMap = new Dictionary<string, string>();
-                cpx.ProjectInfo.ClassToHeaderFileMap.Add(sharedCodeInfo.ClassName.FullName, sharedCodeInfo.ClassName.ShortName + ".h");
+                if (!cpx.BuildXamlModules || !projectInfo.ClassToImplementationModuleMap.ContainsKey(sharedCodeInfo.ClassName.FullName))
+                {
+                    cpx.ProjectInfo.ClassToHeaderFileMap.Add(sharedCodeInfo.ClassName.FullName, sharedCodeInfo.ClassName.ShortName + ".h");
+                }
 
                 if (!cpx.IsPass1)
                 {
@@ -664,11 +667,11 @@ namespace UnitTests
                 case CodeGenLanguage.VisualBasic:
                     return Language.Parse("VB");
 
-                case CodeGenLanguage.Cpp:
-                    return Language.Parse("C++");
-
                 case CodeGenLanguage.CppWinRT:
                     return Language.Parse("CppWinRT");
+
+                case CodeGenLanguage.Cpp:
+                    return Language.Parse("C++");
 
                 default:
                     throw new ArgumentOutOfRangeException("Bad Code Language");

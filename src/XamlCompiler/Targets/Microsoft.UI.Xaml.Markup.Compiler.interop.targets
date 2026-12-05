@@ -1,4 +1,4 @@
-﻿<!--
+<!--
 ***********************************************************************************************
 WARNING:  DO NOT MODIFY this file unless you are knowledgeable about MSBuild and have
           created a backup copy.  Incorrect changes to this file will make it
@@ -99,9 +99,9 @@ Licensed under the MIT License. See LICENSE in the project root for license info
 
         <!-- If marked as AOT compatible, warn for any bindings that are not code generated / compiled. -->
         <EnableBindingDiagnostics Condition="'$(EnableBindingDiagnostics)' == '' and ('$(IsAotCompatible)' == 'true' or '$(PublishAot)' == 'true')">true</EnableBindingDiagnostics>
-	</PropertyGroup>
+    </PropertyGroup>
 
-    <!-- Construct the FeatureControlFlags property based off of the values of EnableTypeInfoReflection, EnableXBindDiagnostics, EnableDefaultValidationContextGeneration, EnableWin32Codegen, EnableBindingDiagnostics, and UsingCSWinRT -->
+    <!-- Construct the FeatureControlFlags property based off of XAML/compiler capabilities that affect generated output. -->
     <ItemGroup>
       <XamlFeatureControlFlags Include="EnableTypeInfoReflection" Condition="'$(EnableTypeInfoReflection)' == 'true'" />
       <XamlFeatureControlFlags Include="EnableXBindDiagnostics" Condition="'$(EnableXBindDiagnostics)' == 'true'" />
@@ -109,7 +109,20 @@ Licensed under the MIT License. See LICENSE in the project root for license info
       <XamlFeatureControlFlags Include="EnableWin32Codegen" Condition="'$(EnableWin32Codegen)' == 'true'" />
       <XamlFeatureControlFlags Include="UsingCSWinRT" Condition="'$(_UsingCSWinRT)' == 'true'" />
       <XamlFeatureControlFlags Include="EnableBindingDiagnostics" Condition="'$(EnableBindingDiagnostics)' == 'true'" />
+      <XamlFeatureControlFlags Include="CppWinRTNamedModules" Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'" />
     </ItemGroup>
+
+    <!--
+      XamlTypeInfo.xaml.g.h declares IXamlUserType as a classic COM interface derived
+      from IUnknown. In named-module mode C++/WinRT's winrt_base module must therefore
+      be built with legacy COM support enabled; including <unknwn.h> only in the XAML
+      module interface is too late because winrt::implements is exported by winrt_base.
+    -->
+    <ItemDefinitionGroup Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'">
+      <ClCompile>
+        <PreprocessorDefinitions>WINRT_ENABLE_LEGACY_COM;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      </ClCompile>
+    </ItemDefinitionGroup>
 
     <!-- When using reflection for our metadata provider, we need to include the reflection helper DLL which is in the same folder as this targets file -->
     <Choose>
@@ -194,7 +207,18 @@ Licensed under the MIT License. See LICENSE in the project root for license info
         <XamlCompilerExePath>$(_MuxPackageToolsFolder)..\net472\XamlCompiler.exe</XamlCompilerExePath>
     </PropertyGroup>
 
-    <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.CompileXaml"                  AssemblyFile="$(XamlCompilerTaskPath)" />
+    <PropertyGroup>
+        <_XamlUseModuleTaskHost Condition="'$(CppWinRTBuildModule)' == 'true' and '$(MSBuildRuntimeType)' == 'Full' and '$(DesignTimeBuild)' != 'true'">true</_XamlUseModuleTaskHost>
+    </PropertyGroup>
+    <!-- Solutions can reference projects that use a different XamlC package with the same task assembly identity. -->
+    <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.CompileXaml" AssemblyFile="$(XamlCompilerTaskPath)"
+               Condition="'$(_XamlUseModuleTaskHost)' != 'true'" />
+    <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.CompileXaml" AssemblyFile="$(XamlCompilerTaskPath)"
+               TaskFactory="TaskHostFactory" Override="true" Condition="'$(_XamlUseModuleTaskHost)' == 'true'" />
+    <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.ResolveXamlCppWinRTCodeBehind" AssemblyFile="$(XamlCompilerTaskPath)"
+               Condition="'$(_XamlUseModuleTaskHost)' != 'true'" />
+    <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.ResolveXamlCppWinRTCodeBehind" AssemblyFile="$(XamlCompilerTaskPath)"
+               TaskFactory="TaskHostFactory" Condition="'$(_XamlUseModuleTaskHost)' == 'true'" />
     <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.AddDefaultXamlLinkMetadata"   AssemblyFile="$(XamlCompilerTaskPath)" />
     <UsingTask TaskName="Microsoft.UI.Xaml.Markup.Compiler.Tasks.GetXamlCppIncludeDirectories" AssemblyFile="$(XamlCompilerTaskPath)" />
 
@@ -374,6 +398,22 @@ Licensed under the MIT License. See LICENSE in the project root for license info
     </Target>
 
     <!-- A copy of the first pass, without the WarningLevel manipulation -->
+    <!-- Pass 1 declares :Xaml before the VC scanner can compile the authored primary interface. -->
+    <Target Name="XamlCppWinRTPreparePageLayout" BeforeTargets="MarkupCompilePass1;DesignTimeMarkupCompilationCT">
+        <ItemGroup Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'">
+            <_XamlEarlyCodeBehindInterfaces Include="@(ClCompile)"
+                Condition="'%(ClCompile.ExcludedFromBuild)' != 'true' and '%(ClCompile.DependentUpon)' != '' and ('%(ClCompile.CompileAs)' == 'CompileAsCppModule' or '%(ClCompile.Extension)' == '.ixx' or '%(ClCompile.Extension)' == '.cppm')" />
+        </ItemGroup>
+        <ResolveXamlCppWinRTCodeBehind Condition="'@(_XamlEarlyCodeBehindInterfaces)' != ''"
+                Pages="@(Page)" Interfaces="@(_XamlEarlyCodeBehindInterfaces)" ProjectDirectory="$(MSBuildProjectDirectory)"
+                LayoutOnly="true">
+            <Output TaskParameter="ResolvedPages" ItemName="_XamlPass1Pages" />
+        </ResolveXamlCppWinRTCodeBehind>
+        <ItemGroup Condition="'@(_XamlEarlyCodeBehindInterfaces)' == ''">
+            <_XamlPass1Pages Include="@(Page)" />
+        </ItemGroup>
+    </Target>
+
     <Target Name="DesignTimeMarkupCompilationCT"
           DependsOnTargets="$(MarkupCompilePass1DependsOn)"
           Condition="'@(Page)' != '' Or '@(ApplicationDefinition)' != '' " >
@@ -388,7 +428,7 @@ Licensed under the MIT License. See LICENSE in the project root for license info
                 LanguageSourceExtension="$(DefaultLanguageSourceExtension)"
                 Language="$(XamlLanguage)"
                 RootNamespace="$(RootNamespace)"
-                XamlPages="@(Page)"
+                XamlPages="@(_XamlPass1Pages)"
                 XamlApplications="@(ApplicationDefinition)"
                 PriIndexName="$(PriIndexName)"
                 ProjectName="$(XamlProjectName)"
@@ -442,7 +482,7 @@ Licensed under the MIT License. See LICENSE in the project root for license info
             LanguageSourceExtension="$(DefaultLanguageSourceExtension)"
             Language="$(XamlLanguage)"
             RootNamespace="$(RootNamespace)"
-            XamlPages="@(Page)"
+            XamlPages="@(_XamlPass1Pages)"
             XamlApplications="@(ApplicationDefinition)"
             PriIndexName="$(PriIndexName)"
             ProjectName="$(XamlProjectName)"
@@ -519,7 +559,7 @@ Licensed under the MIT License. See LICENSE in the project root for license info
                 LanguageSourceExtension="$(DefaultLanguageSourceExtension)"
                 Language="$(XamlLanguage)"
                 RootNamespace="$(RootNamespace)"
-                XamlPages="@(Page)"
+                XamlPages="@(_XamlPass1Pages)"
                 XamlApplications="@(ApplicationDefinition)"
                 PriIndexName="$(PriIndexName)"
                 ProjectName="$(XamlProjectName)"
@@ -573,7 +613,7 @@ Licensed under the MIT License. See LICENSE in the project root for license info
                 LanguageSourceExtension="$(DefaultLanguageSourceExtension)"
                 Language="$(XamlLanguage)"
                 RootNamespace="$(RootNamespace)"
-                XamlPages="@(Page)"
+                XamlPages="@(_XamlPass1Pages)"
                 XamlApplications="@(ApplicationDefinition)"
                 PriIndexName="$(PriIndexName)"
                 ProjectName="$(XamlProjectName)"
@@ -638,6 +678,148 @@ Licensed under the MIT License. See LICENSE in the project root for license info
     </Target>
 
     <!--
+      Keep XAML BMIs in a dedicated subdirectory so their lifetime and mode switching
+      can be managed independently from C++/WinRT projection BMIs. Static-library
+      cross-project propagation remains the native VC/MSBuild module graph; this path
+      does not introduce a second ProjectReference protocol.
+    -->
+    <PropertyGroup>
+        <XamlCppWinRTModuleIfcDir Condition="'$(XamlCppWinRTModuleIfcDir)' == ''">$(IntDir)XamlModules\</XamlCppWinRTModuleIfcDir>
+    </PropertyGroup>
+
+    <Target Name="XamlCppWinRTProvideModuleManifest"
+            Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'"
+            DependsOnTargets="MarkupCompilePass1"
+            BeforeTargets="CppWinRTMakeComponentProjection">
+        <PropertyGroup>
+            <CppWinRTXamlModulesManifest>$([MSBuild]::NormalizePath($(MSBuildProjectDirectory), $(XamlGeneratedOutputPath), 'XamlModules.list'))</CppWinRTXamlModulesManifest>
+        </PropertyGroup>
+        <!-- Clear the last active page without dropping the incremental input. -->
+        <WriteLinesToFile Condition="'@(Page)@(ApplicationDefinition)' == '' and Exists('$(CppWinRTXamlModulesManifest)')"
+                          File="$(CppWinRTXamlModulesManifest)" Lines="" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    </Target>
+
+    <!-- Dedicated sources are discovered before the normal VC module scanner. -->
+    <Target Name="XamlCppWinRTRemoveInactiveModuleOutputs"
+            Condition="'$(XamlLanguage)' == 'CppWinRT' and ('$(CppWinRTBuildModule)' != 'true' or ('@(Page)' == '' and '@(ApplicationDefinition)' == ''))"
+            BeforeTargets="MarkupCompilePass1;FixupCLCompileOptions">
+        <PropertyGroup>
+            <_XamlModuleGeneratedDir>$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(XamlGeneratedOutputPath)))</_XamlModuleGeneratedDir>
+        </PropertyGroup>
+        <ItemGroup>
+            <_XamlInactiveModuleOutputs Include="$(XamlCppWinRTModuleIfcDir)**\*;$(_XamlModuleGeneratedDir)**\*.xaml.g.ixx;$(_XamlModuleGeneratedDir)Application_Xaml.Support.g.ixx;$(_XamlModuleGeneratedDir)XamlSupport.g.ixx;$(_XamlModuleGeneratedDir)Application_Xaml.g.ixx" />
+            <_XamlInactiveModuleOutputs Include="$(_XamlModuleGeneratedDir)XamlModules.list" Condition="'$(CppWinRTBuildModule)' != 'true'" />
+            <_XamlInactiveModuleOutputs Include="$(_XamlModuleGeneratedDir)**\*.xaml.g.h;$(_XamlModuleGeneratedDir)**\*.xaml.g.hpp;$(_XamlModuleGeneratedDir)**\*.xaml.g.hpp.backup"
+                Condition="'@(Page)' == '' and '@(ApplicationDefinition)' == ''" />
+        </ItemGroup>
+        <Delete Files="@(_XamlInactiveModuleOutputs)" />
+        <RemoveDir Directories="$(XamlCppWinRTModuleIfcDir)" Condition="Exists('$(XamlCppWinRTModuleIfcDir)')" />
+        <ItemGroup><_XamlInactiveModuleOutputs Remove="@(_XamlInactiveModuleOutputs)" /></ItemGroup>
+    </Target>
+
+    <Target Name="XamlCppWinRTAddModuleInterfaces"
+            Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true' and ('@(Page)' != '' or '@(ApplicationDefinition)' != '')"
+            DependsOnTargets="CppWinRTResolveModuleReferences;MarkupCompilePass1"
+            BeforeTargets="CppWinRTAddModuleInterfaces;FixupCLCompileOptions">
+        <!-- NuGet imports can replace XamlGeneratedOutputPath after this file is evaluated.
+             Resolve the final directory after Pass1, alongside its generated item metadata. -->
+        <PropertyGroup>
+            <_XamlModuleGeneratedDir>$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(XamlGeneratedOutputPath)))</_XamlModuleGeneratedDir>
+        </PropertyGroup>
+        <MakeDir Directories="$(XamlCppWinRTModuleIfcDir)" />
+        <ItemGroup>
+            <_XamlGeneratedInterfaces Include="@(_GeneratedCodeFiles->'%(FullPath)')"
+                Condition="$([System.String]::Copy('%(_GeneratedCodeFiles.Identity)').EndsWith('.g.ixx'))">
+                <XamlModuleName>%(_GeneratedCodeFiles.XamlModuleName)</XamlModuleName>
+                <XamlModuleRelativePath>$([MSBuild]::MakeRelative($(_XamlModuleGeneratedDir), %(_GeneratedCodeFiles.FullPath)))</XamlModuleRelativePath>
+                <XamlModuleObjectDir>$([System.IO.Path]::GetDirectoryName('$(XamlCppWinRTModuleIfcDir)$([MSBuild]::MakeRelative($(_XamlModuleGeneratedDir), %(_GeneratedCodeFiles.FullPath))).obj'))</XamlModuleObjectDir>
+            </_XamlGeneratedInterfaces>
+        </ItemGroup>
+        <RemoveDuplicates Inputs="@(_XamlGeneratedInterfaces)">
+            <Output TaskParameter="Filtered" ItemName="_XamlUniqueInterfaces" />
+        </RemoveDuplicates>
+        <ItemGroup>
+            <_XamlModuleObjectDirs Include="@(_XamlUniqueInterfaces->'%(XamlModuleObjectDir)'->Distinct())" />
+            <ClCompile Include="@(_XamlUniqueInterfaces)" Exclude="@(ClCompile)">
+                <CompileAs>CompileAsCppModule</CompileAs>
+                <ModulesSupported>true</ModulesSupported>
+                <PrecompiledHeader>NotUsing</PrecompiledHeader>
+                <!-- '-' is not a module identifier character and can safely encode the partition separator. -->
+                <ModuleOutputFile>$(XamlCppWinRTModuleIfcDir)$([System.String]::Copy('%(_XamlUniqueInterfaces.XamlModuleName)').Replace(':', '-')).ifc</ModuleOutputFile>
+                <ObjectFileName>$(XamlCppWinRTModuleIfcDir)%(_XamlUniqueInterfaces.XamlModuleRelativePath).obj</ObjectFileName>
+                <ModuleDependenciesFile>$(XamlCppWinRTModuleIfcDir)%(_XamlUniqueInterfaces.XamlModuleRelativePath).module.json</ModuleDependenciesFile>
+                <SourceDependenciesFile>$(XamlCppWinRTModuleIfcDir)%(_XamlUniqueInterfaces.XamlModuleRelativePath).source.json</SourceDependenciesFile>
+                <AdditionalBMIDirectories Condition="'$(_CppWinRTModuleIfcSearchDirs)' != ''">$(_CppWinRTModuleIfcSearchDirs);%(ClCompile.AdditionalBMIDirectories)</AdditionalBMIDirectories>
+                <CompilerIteration>XamlGeneratedModule</CompilerIteration>
+            </ClCompile>
+        </ItemGroup>
+        <MakeDir Directories="@(_XamlModuleObjectDirs)" />
+        <!-- The manifest controls IFC lifetime even when a class is renamed in place. -->
+        <ItemGroup Condition="!Exists('$(XamlCppWinRTModuleIfcDir)modules.list')">
+            <_XamlStaleIfc Include="$(XamlCppWinRTModuleIfcDir)*.ifc;$(XamlCppWinRTModuleIfcDir)*.ifc.d.json" />
+        </ItemGroup>
+        <ReadLinesFromFile File="$(XamlCppWinRTModuleIfcDir)modules.list" Condition="Exists('$(XamlCppWinRTModuleIfcDir)modules.list')">
+            <Output TaskParameter="Lines" ItemName="_XamlPreviousModules" />
+        </ReadLinesFromFile>
+        <ReadLinesFromFile File="$(_XamlModuleGeneratedDir)XamlModules.list">
+            <Output TaskParameter="Lines" ItemName="_XamlCurrentModules" />
+        </ReadLinesFromFile>
+        <ItemGroup>
+            <_XamlPreviousModules Remove="@(_XamlCurrentModules)" />
+            <_XamlPreviousModules>
+                <IfcName>$([System.String]::Copy('%(_XamlPreviousModules.Identity)').Replace(':', '-')).ifc</IfcName>
+            </_XamlPreviousModules>
+            <_XamlStaleIfc Include="@(_XamlPreviousModules->'$(XamlCppWinRTModuleIfcDir)%(IfcName)');@(_XamlPreviousModules->'$(XamlCppWinRTModuleIfcDir)%(IfcName).d.json')" />
+        </ItemGroup>
+        <Delete Files="@(_XamlStaleIfc)" />
+        <Copy SourceFiles="$(_XamlModuleGeneratedDir)XamlModules.list" DestinationFiles="$(XamlCppWinRTModuleIfcDir)modules.list" SkipUnchangedFiles="true" />
+        <ItemGroup>
+            <FileWrites Include="$(XamlCppWinRTModuleIfcDir)modules.list" />
+            <_XamlGeneratedInterfaces Remove="@(_XamlGeneratedInterfaces)" />
+            <_XamlUniqueInterfaces Remove="@(_XamlUniqueInterfaces)" />
+            <_XamlModuleObjectDirs Remove="@(_XamlModuleObjectDirs)" />
+            <_XamlPreviousModules Remove="@(_XamlPreviousModules)" />
+            <_XamlCurrentModules Remove="@(_XamlCurrentModules)" />
+            <_XamlStaleIfc Remove="@(_XamlStaleIfc)" />
+        </ItemGroup>
+    </Target>
+
+    <!-- Pass 1 can still see a previous page interface while its incremental cleanup is
+         pending. Wait until Pass 2 has finalized the generated source set before deciding
+         whether source-relative scanner and object outputs are orphaned. -->
+    <Target Name="XamlCppWinRTRemoveOrphanedModuleArtifacts"
+            Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'"
+            AfterTargets="MarkupCompilePass2"
+            BeforeTargets="ComputeXamlGeneratedCompileInputs;CompileXamlGeneratedFiles;FixupCLCompileOptions;ClCompile">
+        <PropertyGroup>
+            <_XamlModuleGeneratedDir>$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(XamlGeneratedOutputPath)))</_XamlModuleGeneratedDir>
+        </PropertyGroup>
+        <Message Importance="High" Condition="'$(MSBuildProjectName)' == 'SimpleCppWinRTModules'"
+                 Text="XamlC cleanup root=$(_XamlModuleGeneratedDir); modules=$(XamlCppWinRTModuleIfcDir)" />
+        <!-- Map each scanner object back to the generated interface source using item metadata. -->
+        <ItemGroup>
+            <_XamlGeneratedModuleObjects Include="$(XamlCppWinRTModuleIfcDir)**\*.g.ixx.obj" />
+            <_XamlGeneratedModuleObjects Update="@(_XamlGeneratedModuleObjects)">
+                <XamlGeneratedSource>$(_XamlModuleGeneratedDir)%(RecursiveDir)%(Filename)</XamlGeneratedSource>
+            </_XamlGeneratedModuleObjects>
+            <_XamlOrphanedModuleObjects Include="@(_XamlGeneratedModuleObjects)"
+                Condition="!Exists('%(_XamlGeneratedModuleObjects.XamlGeneratedSource)')" />
+        </ItemGroup>
+        <Message Importance="High" Condition="'$(MSBuildProjectName)' == 'SimpleCppWinRTModules'"
+                 Text="XamlC candidate %(_XamlGeneratedModuleObjects.Identity) recursive=%(_XamlGeneratedModuleObjects.RecursiveDir) filename=%(_XamlGeneratedModuleObjects.Filename) maps to %(_XamlGeneratedModuleObjects.XamlGeneratedSource)" />
+        <Message Importance="High" Condition="'$(MSBuildProjectName)' == 'SimpleCppWinRTModules'"
+                 Text="XamlC orphan %(_XamlOrphanedModuleObjects.Identity)" />
+        <Delete Files="@(_XamlOrphanedModuleObjects);
+                       @(_XamlOrphanedModuleObjects->'%(RootDir)%(Directory)%(Filename).module.json');
+                       @(_XamlOrphanedModuleObjects->'%(RootDir)%(Directory)%(Filename).module.json.command');
+                       @(_XamlOrphanedModuleObjects->'%(RootDir)%(Directory)%(Filename).source.json')" />
+        <ItemGroup>
+            <_XamlOrphanedModuleObjects Remove="@(_XamlOrphanedModuleObjects)" />
+            <_XamlGeneratedModuleObjects Remove="@(_XamlGeneratedModuleObjects)" />
+        </ItemGroup>
+    </Target>
+
+    <!--
     ================================================================
                          MarkupCompilePass2
     ================================================================
@@ -687,12 +869,27 @@ Licensed under the MIT License. See LICENSE in the project root for license info
             <XamlReferencesToCompile Include="@(_DistinctXamlReferencesToCompile)" />
         </ItemGroup>
 
+        <ItemGroup>
+            <_XamlCodeBehindModuleInterfaces Include="@(ClCompile)"
+                Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true' and '%(ClCompile.CompileAs)' == 'CompileAsCppModule' and '%(ClCompile.ExcludedFromBuild)' != 'true' and '%(ClCompile.DependentUpon)' != ''" />
+            <_XamlPass2Applications Include="@(ApplicationDefinition)" Condition="'@(_XamlCodeBehindModuleInterfaces)' == ''" />
+            <_XamlPass2Pages Include="@(Page)" Condition="'@(_XamlCodeBehindModuleInterfaces)' == ''" />
+        </ItemGroup>
+        <ResolveXamlCppWinRTCodeBehind Condition="'@(_XamlCodeBehindModuleInterfaces)' != ''"
+                Applications="@(ApplicationDefinition)"
+                Pages="@(Page)"
+                Interfaces="@(_XamlCodeBehindModuleInterfaces)"
+                ProjectDirectory="$(MSBuildProjectDirectory)">
+            <Output TaskParameter="ResolvedApplications" ItemName="_XamlPass2Applications" />
+            <Output TaskParameter="ResolvedPages" ItemName="_XamlPass2Pages" />
+        </ResolveXamlCppWinRTCodeBehind>
+
         <CompileXaml Condition="'$(UseXamlCompilerExecutable)' != 'true'"
                 LanguageSourceExtension="$(DefaultLanguageSourceExtension)"
                 Language="$(XamlLanguage)"
                 RootNamespace="$(RootNamespace)"
-                XamlPages="@(Page)"
-                XamlApplications="@(ApplicationDefinition)"
+                XamlPages="@(_XamlPass2Pages)"
+                XamlApplications="@(_XamlPass2Applications)"
                 SdkXamlPages="@(SdkXamlItems)"
                 PriIndexName="$(PriIndexName)"
                 ProjectName="$(XamlProjectName)"
@@ -754,8 +951,8 @@ Licensed under the MIT License. See LICENSE in the project root for license info
             LanguageSourceExtension="$(DefaultLanguageSourceExtension)"
             Language="$(XamlLanguage)"
             RootNamespace="$(RootNamespace)"
-            XamlPages="@(Page)"
-            XamlApplications="@(ApplicationDefinition)"
+            XamlPages="@(_XamlPass2Pages)"
+            XamlApplications="@(_XamlPass2Applications)"
             SdkXamlPages="@(SdkXamlItems)"
             PriIndexName="$(PriIndexName)"
             ProjectName="$(XamlProjectName)"
@@ -809,6 +1006,23 @@ Licensed under the MIT License. See LICENSE in the project root for license info
             <Output ItemName="_GeneratedXbfFiles" TaskParameter="GeneratedXbfFiles" />
             <Output ItemName="GeneratedXamlPagesFiles" TaskParameter="GeneratedXamlPagesFiles" />
         </OutputDeserializer>
+        <ItemGroup Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'">
+            <!-- Module-mode implementations are returned in the raw generated-code list.
+                 Combine them with the legacy page list and remove duplicate pass outputs. -->
+            <_XamlGeneratedModulePageSources Include="@(GeneratedXamlPagesFiles)" />
+            <_XamlGeneratedModulePageSources Include="@(_GeneratedCodeFiles)"
+                       Condition="'%(_GeneratedCodeFiles.Extension)' == '.cpp' and $([System.String]::Copy('%(_GeneratedCodeFiles.Filename)').EndsWith('.xaml.g'))" />
+        </ItemGroup>
+        <RemoveDuplicates Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'"
+                          Inputs="@(_XamlGeneratedModulePageSources)">
+            <Output TaskParameter="Filtered" ItemName="_XamlUniqueGeneratedModulePageSources" />
+        </RemoveDuplicates>
+        <ItemGroup Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'">
+            <GeneratedXamlPagesFiles Remove="@(GeneratedXamlPagesFiles)" />
+            <GeneratedXamlPagesFiles Include="@(_XamlUniqueGeneratedModulePageSources)" />
+            <_XamlGeneratedModulePageSources Remove="@(_XamlGeneratedModulePageSources)" />
+            <_XamlUniqueGeneratedModulePageSources Remove="@(_XamlUniqueGeneratedModulePageSources)" />
+        </ItemGroup>
         <ItemGroup>
             <FileWrites Include="$(XamlSavedStateFilePath)" />
             <FileWrites Condition="'$(XamlRootsLog)' != ''" Include="$(XamlRootsLog)" />
@@ -826,24 +1040,334 @@ Licensed under the MIT License. See LICENSE in the project root for license info
           the existing ClCompile items before the ClCompile target. XamlCompiler's Pass 2 adds its
           generated translation units afterward, so they do not inherit that item metadata. Copy
           the preprocessor definitions from the PCH-producing source, or from the pass-1 sources
-          when no PCH exists, so both CL passes compile with the same conditional declarations.
+          when no PCH exists, excluding module interfaces whose producer definitions must not flow
+          to ordinary translation units. Both CL passes then use the same conditional declarations.
         -->
         <ItemGroup>
             <_XamlPass1PreprocessorSource Include="@(ClCompile)" Condition="'%(ClCompile.PrecompiledHeader)' == 'Create'" />
         </ItemGroup>
         <ItemGroup Condition="'@(_XamlPass1PreprocessorSource)' == ''">
-            <_XamlPass1PreprocessorSource Include="@(ClCompile)" Condition="'%(ClCompile.CompilerIteration)' != 'XamlGenerated'" />
+            <_XamlPass1PreprocessorSource Include="@(ClCompile)"
+                Condition="'%(ClCompile.CompilerIteration)' != 'XamlGenerated' and '%(ClCompile.CompileAs)' != 'CompileAsCppModule'" />
         </ItemGroup>
         <PropertyGroup>
             <_XamlGeneratedPreprocessorDefinitions>@(_XamlPass1PreprocessorSource->'%(PreprocessorDefinitions)'->Distinct())</_XamlGeneratedPreprocessorDefinitions>
+            <!--
+              Pass 2 C++ files are added after the project's primary ClCompile pass. In named-module
+              mode the namespace IFCs are therefore already available, but these late items do not
+              participate in the earlier module-reference resolution. Seed them with the current
+              project's IFC directory and copy any BMI search directories resolved onto the normal
+              compile items (for example from CppWinRTConsumeModule project references).
+            -->
+            <_XamlGeneratedAdditionalBMIDirectories Condition="'$(CppWinRTBuildModule)' == 'true'">@(_XamlPass1PreprocessorSource->'%(AdditionalBMIDirectories)'->Distinct())</_XamlGeneratedAdditionalBMIDirectories>
         </PropertyGroup>
 
         <ItemGroup>
             <ClCompile Include="@(GeneratedXamlPagesFiles)" >
                 <CompilerIteration>XamlGenerated</CompilerIteration>
-                <PreprocessorDefinitions Condition="'$(_XamlGeneratedPreprocessorDefinitions)' != ''">$(_XamlGeneratedPreprocessorDefinitions)</PreprocessorDefinitions>
+                <ModulesSupported Condition="'$(CppWinRTBuildModule)' == 'true'">true</ModulesSupported>
+                <PreprocessorDefinitions Condition="'$(_XamlGeneratedPreprocessorDefinitions)' != ''">$(_XamlGeneratedPreprocessorDefinitions);%(ClCompile.PreprocessorDefinitions)</PreprocessorDefinitions>
             </ClCompile>
+
+            <!--
+              Update XAML-generated implementation files. XamlMetaDataProvider.cpp is the
+              C++/WinRT wrapper that includes its generated projection header textually; mixing
+              XAML_USE_MODULE imports into that translation unit duplicates CRT/STL declarations.
+            -->
+            <!-- Update is evaluation-only. Inside a target it does not select the
+                 listed items; copy, amend and replace only the generated items. -->
+            <_XamlGeneratedModuleConsumers Include="@(ClCompile)"
+                       Condition="'$(CppWinRTBuildModule)' == 'true' and '%(ClCompile.CompilerIteration)' == 'XamlGenerated' and '%(ClCompile.Filename)%(ClCompile.Extension)' != 'XamlMetaDataProvider.cpp'">
+                <AdditionalBMIDirectories>$(IntDir);$(IntDir)Microsoft\cppwinrt\;$(XamlCppWinRTModuleIfcDir);$(_XamlGeneratedAdditionalBMIDirectories);%(ClCompile.AdditionalBMIDirectories)</AdditionalBMIDirectories>
+                <PrecompiledHeader>NotUsing</PrecompiledHeader>
+                <PreprocessorDefinitions>%(ClCompile.PreprocessorDefinitions)</PreprocessorDefinitions>
+            
+                <ObjectFileName Condition="'%(_XamlGeneratedModuleConsumers.FullPath)' != ''">$(XamlCppWinRTModuleIfcDir)$([System.IO.Path]::ChangeExtension('$([MSBuild]::MakeRelative($(_XamlModuleGeneratedDir), %(_XamlGeneratedModuleConsumers.FullPath)))', '.obj'))</ObjectFileName>
+            </_XamlGeneratedModuleConsumers>
+            <ClCompile Remove="@(_XamlGeneratedModuleConsumers)" />
+            <ClCompile Include="@(_XamlGeneratedModuleConsumers)" />
+            <_XamlGeneratedModuleConsumers Remove="@(_XamlGeneratedModuleConsumers)" />
             <_XamlPass1PreprocessorSource Remove="@(_XamlPass1PreprocessorSource)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="XamlCppWinRTApplyGeneratedModuleReferences"
+            Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'"
+            AfterTargets="MarkupCompilePass2">
+        <PropertyGroup>
+            <!-- Keep the wildcard in Include so MSBuild expands generated page sources. -->
+            <_XamlGeneratedSourceDirectory>$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(XamlGeneratedOutputPath)))</_XamlGeneratedSourceDirectory>
+        </PropertyGroup>
+
+        <ItemGroup>
+            <_XamlGeneratedCompilePaths Include="@(XamlGFiles->'%(FullPath)')"
+                       Condition="'%(XamlGFiles.Filename)%(XamlGFiles.Extension)' != 'XamlMetaDataProvider.cpp'" />
+            <_XamlGeneratedCompilePaths Include="@(GeneratedXamlPagesFiles->'%(FullPath)')" />
+            <_XamlGeneratedCompilePaths Include="@(_GeneratedCodeFiles->'%(FullPath)')"
+                       Condition="'%(_GeneratedCodeFiles.Filename)%(_GeneratedCodeFiles.Extension)' != 'XamlMetaDataProvider.cpp'" />
+            <!-- The page implementation sources are not consistently returned in XamlC's
+                 item outputs across compiler hosting modes. Their final on-disk names are
+                 stable, so include the generated implementation set before native compile. -->
+            <_XamlGeneratedCompilePaths Include="$(_XamlGeneratedSourceDirectory)**\*.xaml.g.cpp" />
+            <_XamlGeneratedCompilePaths Include="@(ClCompile->'%(FullPath)')"
+                       Condition="'%(ClCompile.CompilerIteration)' == 'XamlGenerated' and '%(ClCompile.Filename)%(ClCompile.Extension)' != 'XamlMetaDataProvider.cpp'" />
+        </ItemGroup>
+        <!-- The VC XAML target can filter module-suffixed implementation sources from
+             XamlGFiles after Pass 2. The raw task output remains authoritative. -->
+        <RemoveDuplicates Inputs="@(_XamlGeneratedCompilePaths)">
+            <Output TaskParameter="Filtered" ItemName="_XamlUniqueGeneratedCompilePaths" />
+        </RemoveDuplicates>
+        <ItemGroup>
+            <!-- Intersect with existing ClCompile items so their metadata is preserved.
+                 FullPath matching also handles relative versus absolute generated paths. -->
+            <_XamlAuthoredCompileItems Include="@(ClCompile)" />
+            <_XamlAuthoredCompileItems Remove="@(_XamlUniqueGeneratedCompilePaths)"
+                       MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
+            <_XamlGeneratedModuleConsumers Include="@(ClCompile)" />
+            <_XamlGeneratedModuleConsumers Remove="@(_XamlAuthoredCompileItems)" />
+            <_XamlGeneratedModuleConsumers>
+                <AdditionalBMIDirectories>$(IntDir);$(IntDir)Microsoft\cppwinrt\;$(XamlCppWinRTModuleIfcDir);$(_XamlGeneratedAdditionalBMIDirectories);%(_XamlGeneratedModuleConsumers.AdditionalBMIDirectories)</AdditionalBMIDirectories>
+                <PrecompiledHeader>NotUsing</PrecompiledHeader>
+                <ModulesSupported>true</ModulesSupported>
+                <PreprocessorDefinitions>$(_XamlGeneratedPreprocessorDefinitions);%(_XamlGeneratedModuleConsumers.PreprocessorDefinitions)</PreprocessorDefinitions>
+            
+                <ObjectFileName Condition="'%(_XamlGeneratedModuleConsumers.FullPath)' != ''">$(XamlCppWinRTModuleIfcDir)$([System.IO.Path]::ChangeExtension('$([MSBuild]::MakeRelative($(_XamlModuleGeneratedDir), %(_XamlGeneratedModuleConsumers.FullPath)))', '.obj'))</ObjectFileName>
+            </_XamlGeneratedModuleConsumers>
+            <ClCompile Remove="@(_XamlGeneratedModuleConsumers)" />
+            <ClCompile Include="@(_XamlGeneratedModuleConsumers)" />
+
+            <!-- Ensure pass-2 implementation sources with the module-specific .xaml.g.cpp
+                 suffix reach the native compile even when the VC XAML target filters them
+                 out while materializing XamlGFiles. Existing ClCompile items are preserved. -->
+            <_XamlMissingGeneratedModuleCompileItems Include="@(_XamlUniqueGeneratedCompilePaths)"
+                       Condition="'%(_XamlUniqueGeneratedCompilePaths.Extension)' == '.cpp'">
+                <CompilerIteration>XamlGenerated</CompilerIteration>
+                <AdditionalBMIDirectories>$(IntDir);$(IntDir)Microsoft\cppwinrt\;$(XamlCppWinRTModuleIfcDir);$(_XamlGeneratedAdditionalBMIDirectories);%(_XamlUniqueGeneratedCompilePaths.AdditionalBMIDirectories)</AdditionalBMIDirectories>
+                <PrecompiledHeader>NotUsing</PrecompiledHeader>
+                <ModulesSupported>true</ModulesSupported>
+                <PreprocessorDefinitions>$(_XamlGeneratedPreprocessorDefinitions);%(_XamlUniqueGeneratedCompilePaths.PreprocessorDefinitions)</PreprocessorDefinitions>
+            
+                <ObjectFileName Condition="'%(_XamlMissingGeneratedModuleCompileItems.FullPath)' != ''">$(XamlCppWinRTModuleIfcDir)$([System.IO.Path]::ChangeExtension('$([MSBuild]::MakeRelative($(_XamlModuleGeneratedDir), %(_XamlMissingGeneratedModuleCompileItems.FullPath)))', '.obj'))</ObjectFileName>
+            </_XamlMissingGeneratedModuleCompileItems>
+            <_XamlMissingGeneratedModuleCompileItems Remove="@(ClCompile)"
+                       MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
+            <ClCompile Include="@(_XamlMissingGeneratedModuleCompileItems)" />
+
+            <_XamlGeneratedModuleConsumers Remove="@(_XamlGeneratedModuleConsumers)" />
+            <_XamlAuthoredCompileItems Remove="@(_XamlAuthoredCompileItems)" />
+            <_XamlGeneratedCompilePaths Remove="@(_XamlGeneratedCompilePaths)" />
+            <_XamlUniqueGeneratedCompilePaths Remove="@(_XamlUniqueGeneratedCompilePaths)" />
+            <_XamlMissingGeneratedModuleCompileItems Remove="@(_XamlMissingGeneratedModuleCompileItems)" />
+        </ItemGroup>
+    </Target>
+
+    <!-- Pass 2 sources are created after the first C++ dependency scan. Scan them with
+         the same native task and the already-built module interfaces. -->
+    <Target Name="XamlCppWinRTResolveGeneratedModuleDependencies"
+            Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'"
+            BeforeTargets="CompileXamlGeneratedFiles"
+            DependsOnTargets="XamlCppWinRTNormalizeLateGeneratedCompileInputs">
+        <PropertyGroup>
+            <_XamlLateModuleTrackerDirectory>$(TLogLocation_ModuleDependencies)XamlGenerated\</_XamlLateModuleTrackerDirectory>
+        </PropertyGroup>
+        <ItemGroup>
+            <_XamlLateModuleConsumers Include="@(ClCompile)"
+                    Condition="'%(ClCompile.CompilerIteration)' == 'XamlGenerated' and '%(ClCompile.Extension)' == '.cpp' and '%(ClCompile.ExcludedFromBuild)' != 'true'">
+                <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
+                <ModuleDependenciesFile>%(ClCompile.ObjectFileName).module.json</ModuleDependenciesFile>
+                <ModuleOutputFile>$(XamlCppWinRTModuleIfcDir)</ModuleOutputFile>
+            </_XamlLateModuleConsumers>
+            <_XamlNativeModuleBmis Include="@(ClCompile->'%(ModuleOutputFile)')"
+                    Condition="'%(ClCompile.CompileAs)' == 'CompileAsCppModule' and '%(ClCompile.ExcludedFromBuild)' != 'true' and Exists('%(ClCompile.ModuleOutputFile)')" />
+        </ItemGroup>
+        <MakeDir Condition="'@(_XamlLateModuleConsumers)' != ''" Directories="$(_XamlLateModuleTrackerDirectory);$(XamlCppWinRTModuleIfcDir);@(_XamlLateModuleConsumers->Metadata('ModuleDependenciesFile')->DirectoryName()->Distinct())" />
+        <SetModuleDependencies Condition="'@(_XamlLateModuleConsumers)' != ''"
+                Sources="@(_XamlLateModuleConsumers)"
+                ReferencedModuleBMIs="@(ReferencedProjectsPublicModules);@(_XamlNativeModuleBmis)"
+                ReferencedHeaderUnitBMIs="@(ReferencedProjectsPublicHeaderUnits)"
+                TaskName="Microsoft.Build.CPPTasks.CL"
+                TrackerLogDirectory="$(_XamlLateModuleTrackerDirectory)"
+                MinimalRebuildFromTracking="true"
+                ToolArchitecture="$(CLToolArchitecture)"
+                TrackerFrameworkPath="$(CLTrackerFrameworkPath)"
+                TrackerSdkPath="$(CLTrackerSdkPath)"
+                TLogReadFiles="@(CLTLogReadFiles)"
+                TLogWriteFiles="@(CLTLogWriteFiles)"
+                ToolExe="$(CLToolExe)"
+                ToolPath="$(CLToolPath)"
+                TrackFileAccess="$(TrackFileAccess)"
+                TrackedInputFilesToIgnore="@(CLNoDependencies)"
+                TrackedOutputFilesToIgnore="@(ClTrackedOutputFilesToIgnore)"
+                UseStructuredOutput="$(UseClStructuredOutput)"
+                YieldDuringToolExecution="$(CLYieldDuringToolExecution)"
+                MaxProcessCount="$(MultiProcMaxCount)"
+                EnforceProcessCountAcrossBuilds="$(EnforceProcessCountAcrossBuilds)"
+                SchedulerName="$(MultiProcSchedulerName)">
+            <Output TaskParameter="SourcesWithDependencies" ItemName="_XamlLateModuleConsumersWithDependencies" />
+        </SetModuleDependencies>
+        <ItemGroup>
+            <ClCompile Remove="@(_XamlLateModuleConsumers)" />
+            <ClCompile Include="@(_XamlLateModuleConsumersWithDependencies)">
+                <!-- The scanner classifies importers as Modules. Pass 2 still owns their compilation. -->
+                <CompilerIteration>XamlGenerated</CompilerIteration>
+            </ClCompile>
+        </ItemGroup>
+    </Target>
+
+    <!-- The generated Pass 1 implementation sources do not use the project's PCH. -->
+    <Target Name="XamlCppWinRTDisableGeneratedModuleConsumerPch"
+            Condition="'$(CppWinRTBuildModule)' == 'true'"
+            BeforeTargets="ClCompile">
+        <PropertyGroup>
+            <_XamlGeneratedSourceDirectory>$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(XamlGeneratedOutputPath)))</_XamlGeneratedSourceDirectory>
+        </PropertyGroup>
+        <ItemGroup>
+            <!--
+              Some generated C++ consumers, including XamlTypeInfo.Impl.g.cpp and
+              XamlMetaDataProvider.cpp in static libraries, are materialized after the Pass 2 source snapshot. Find late
+              ClCompile items by compiler iteration and generated-output path, alongside
+              XamlC's generated output directory. Set metadata on a new compile-item copy immediately
+              before native compilation so FixupCLCompileOptions cannot restore project PCH.
+            -->
+            <_XamlModuleGeneratedCompileItems Include="@(ClCompile)"
+                       Condition="'%(ClCompile.CompilerIteration)' == 'XamlGenerated'" />
+            <_XamlModuleGeneratedCompileItems Include="@(ClCompile)"
+                       Condition="'%(ClCompile.Extension)' == '.cpp' and $([System.String]::Copy('%(ClCompile.FullPath)').StartsWith('$(_XamlGeneratedSourceDirectory)'))" />
+        </ItemGroup>
+        <RemoveDuplicates Inputs="@(_XamlModuleGeneratedCompileItems)">
+            <Output TaskParameter="Filtered" ItemName="_XamlUniqueModuleGeneratedCompileItems" />
+        </RemoveDuplicates>
+        <ItemGroup>
+            <_XamlNoPchModuleGeneratedCompileItems Include="@(_XamlUniqueModuleGeneratedCompileItems)">
+                <PrecompiledHeader>NotUsing</PrecompiledHeader>
+            </_XamlNoPchModuleGeneratedCompileItems>
+            <ClCompile Remove="@(_XamlNoPchModuleGeneratedCompileItems)" />
+            <ClCompile Include="@(_XamlNoPchModuleGeneratedCompileItems)" />
+        </ItemGroup>
+        <Message Importance="High" Condition="'$(MSBuildProjectName)' == 'StaticControlsModuleLib'"
+                 Text="XamlC PCH late pass root=$(_XamlGeneratedSourceDirectory); language=$(XamlLanguage); module=$(CppWinRTBuildModule); items=@(_XamlNoPchModuleGeneratedCompileItems->'%(Identity)|%(CompilerIteration)|%(PrecompiledHeader)')" />
+        <ItemGroup>
+            <_XamlModuleGeneratedCompileItems Remove="@(_XamlModuleGeneratedCompileItems)" />
+            <_XamlUniqueModuleGeneratedCompileItems Remove="@(_XamlUniqueModuleGeneratedCompileItems)" />
+            <_XamlNoPchModuleGeneratedCompileItems Remove="@(_XamlNoPchModuleGeneratedCompileItems)" />
+        </ItemGroup>
+    </Target>
+
+    <UsingTask TaskName="NormalizeXamlCppWinRTLateCompileItems" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+      <ParameterGroup>
+        <CompileItems ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+        <NormalizedItems ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+      </ParameterGroup>
+      <Task>
+        <Using Namespace="System" />
+        <Using Namespace="System.Collections.Generic" />
+        <Using Namespace="Microsoft.Build.Framework" />
+        <Using Namespace="Microsoft.Build.Utilities" />
+        <Code Type="Fragment" Language="cs"><![CDATA[
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var items = new List<ITaskItem>();
+            foreach (var input in CompileItems)
+            {
+                if (!paths.Add(input.GetMetadata("FullPath")))
+                {
+                    continue;
+                }
+
+                var item = new TaskItem(input);
+                item.SetMetadata("PrecompiledHeader", "NotUsing");
+                items.Add(item);
+            }
+            NormalizedItems = items.ToArray();
+]]></Code>
+      </Task>
+    </UsingTask>
+
+    <!--
+      The VC XAML targets can materialize another compile item for a source that
+      XamlC already registered. Canonicalize only the late generated inputs, after
+      Pass 2 has registered all of them.
+    -->
+    <Target Name="XamlCppWinRTNormalizeLateGeneratedCompileInputs"
+            Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'"
+            BeforeTargets="CompileXamlGeneratedFiles">
+        <ItemGroup>
+            <_XamlLateGeneratedCompileItems Include="@(ClCompile)"
+                    Condition="'%(ClCompile.CompilerIteration)' == 'XamlGenerated' and '%(ClCompile.Extension)' == '.cpp'" />
+        </ItemGroup>
+        <NormalizeXamlCppWinRTLateCompileItems CompileItems="@(_XamlLateGeneratedCompileItems)"
+                    Condition="'@(_XamlLateGeneratedCompileItems)' != ''">
+            <Output TaskParameter="NormalizedItems" ItemName="_XamlNormalizedLateGeneratedCompileItems" />
+        </NormalizeXamlCppWinRTLateCompileItems>
+        <ItemGroup>
+            <ClCompile Remove="@(_XamlLateGeneratedCompileItems)" />
+            <ClCompile Include="@(_XamlNormalizedLateGeneratedCompileItems)" />
+            <_XamlLateGeneratedCompileItems Remove="@(_XamlLateGeneratedCompileItems)" />
+            <_XamlNormalizedLateGeneratedCompileItems Remove="@(_XamlNormalizedLateGeneratedCompileItems)" />
+        </ItemGroup>
+    </Target>
+
+    <!-- The VC XAML target appends generated objects to Obj and then registers all
+         XamlGenerated entries in Lib/Link. Obj can already contain those entries from
+         the native link-input computation. Normalize only XAML-owned object paths,
+         retaining the first item's metadata and every unrelated authored input. -->
+    <UsingTask TaskName="RemoveDuplicateXamlCppWinRTObjectInputs" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+      <ParameterGroup>
+        <GeneratedObjects ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+        <Inputs ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+        <Filtered ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+      </ParameterGroup>
+      <Task>
+        <Using Namespace="System" />
+        <Using Namespace="System.Collections.Generic" />
+        <Using Namespace="Microsoft.Build.Framework" />
+        <Code Type="Fragment" Language="cs"><![CDATA[
+            var generatedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in GeneratedObjects ?? new ITaskItem[0])
+            {
+                generatedPaths.Add(item.GetMetadata("FullPath"));
+            }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var result = new List<ITaskItem>();
+            foreach (var item in Inputs ?? new ITaskItem[0])
+            {
+                string path = item.GetMetadata("FullPath");
+                if (!generatedPaths.Contains(path) || seen.Add(path))
+                {
+                    result.Add(item);
+                }
+            }
+            Filtered = result.ToArray();
+]]></Code>
+      </Task>
+    </UsingTask>
+
+    <Target Name="XamlCppWinRTRegisterUniqueGeneratedObjectInputs"
+            Condition="'$(XamlLanguage)' == 'CppWinRT' and '$(CppWinRTBuildModule)' == 'true'"
+            AfterTargets="ComputeXamlGeneratedCLOutputs">
+        <ItemGroup>
+            <_XamlOwnedGeneratedObjects Include="@(Obj)" Condition="'%(Obj.CompilerIteration)' == 'XamlGenerated'" />
+        </ItemGroup>
+        <RemoveDuplicateXamlCppWinRTObjectInputs GeneratedObjects="@(_XamlOwnedGeneratedObjects)" Inputs="@(Obj)">
+            <Output TaskParameter="Filtered" ItemName="_XamlUniqueObjectInputs" />
+        </RemoveDuplicateXamlCppWinRTObjectInputs>
+        <RemoveDuplicateXamlCppWinRTObjectInputs GeneratedObjects="@(_XamlOwnedGeneratedObjects)" Inputs="@(Lib)">
+            <Output TaskParameter="Filtered" ItemName="_XamlUniqueLibraryInputs" />
+        </RemoveDuplicateXamlCppWinRTObjectInputs>
+        <RemoveDuplicateXamlCppWinRTObjectInputs GeneratedObjects="@(_XamlOwnedGeneratedObjects)" Inputs="@(Link)">
+            <Output TaskParameter="Filtered" ItemName="_XamlUniqueLinkInputs" />
+        </RemoveDuplicateXamlCppWinRTObjectInputs>
+        <ItemGroup>
+            <Obj Remove="@(Obj)" />
+            <Obj Include="@(_XamlUniqueObjectInputs)" />
+            <Lib Remove="@(Lib)" />
+            <Lib Include="@(_XamlUniqueLibraryInputs)" />
+            <Link Remove="@(Link)" />
+            <Link Include="@(_XamlUniqueLinkInputs)" />
+            <_XamlOwnedGeneratedObjects Remove="@(_XamlOwnedGeneratedObjects)" />
+            <_XamlUniqueObjectInputs Remove="@(_XamlUniqueObjectInputs)" />
+            <_XamlUniqueLibraryInputs Remove="@(_XamlUniqueLibraryInputs)" />
+            <_XamlUniqueLinkInputs Remove="@(_XamlUniqueLinkInputs)" />
         </ItemGroup>
     </Target>
 
@@ -1186,3 +1710,5 @@ Licensed under the MIT License. See LICENSE in the project root for license info
     <Import Project="ImportAfter\*"/>
 
 </Project>
+
+

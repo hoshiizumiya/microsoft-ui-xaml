@@ -40,11 +40,13 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
             this.Write("#include \"");
             this.Write(this.ToStringHelper.ToStringWithCulture(includeFile));
             this.Write("\"\r\n");
-  }
+  } 
+            this.Write("#include \"XamlMetaDataProvider.h\"\r\n");
+            this.Write(this.ToStringHelper.ToStringWithCulture(GetCppWinRTProjectionHeaderDirective(KnownNamespaces.Xaml)));
+            this.Write("\r\n");
   if (ProjectInfo.EnabledXamlOptionalChanges.Count > 0 || ProjectInfo.DisabledXamlOptionalChanges.Count > 0) { 
-            this.Write("#include \"winrt/");
-            this.Write(this.ToStringHelper.ToStringWithCulture(KnownNamespaces.XamlSettings));
-            this.Write(".h\"\r\n");
+            this.Write(this.ToStringHelper.ToStringWithCulture(GetCppWinRTProjectionHeaderDirective(KnownNamespaces.XamlSettings)));
+            this.Write("\r\n");
   } 
             this.Write("\r\n#if defined _DEBUG && !defined DISABLE_XAML_GENERATED_BREAK_ON_UNHANDLED_EXCEPT" +
                     "ION\r\nextern \"C\" __declspec(dllimport) int __stdcall IsDebuggerPresent();\r\n#endif" +

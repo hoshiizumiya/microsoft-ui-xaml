@@ -9,6 +9,8 @@
 #include <windows.h>
 #include <type_traits>
 #include "App.h"
+#include "XamlMetaDataProvider.h"
+#include <winrt/Microsoft.UI.Xaml.h>
 
 #if defined _DEBUG && !defined DISABLE_XAML_GENERATED_BREAK_ON_UNHANDLED_EXCEPTION
 extern "C" __declspec(dllimport) int __stdcall IsDebuggerPresent();

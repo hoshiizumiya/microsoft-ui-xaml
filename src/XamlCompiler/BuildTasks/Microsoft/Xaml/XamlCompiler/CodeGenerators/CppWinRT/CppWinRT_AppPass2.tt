@@ -14,9 +14,11 @@
 #include <type_traits>
 <#  foreach (var includeFile in Model.NeededLocalXamlHeaderFiles) { #>
 #include "<#=includeFile#>"
-<#  }#>
+<#  } #>
+#include "XamlMetaDataProvider.h"
+<#=GetCppWinRTProjectionHeaderDirective(KnownNamespaces.Xaml)#>
 <#  if (ProjectInfo.EnabledXamlOptionalChanges.Count > 0 || ProjectInfo.DisabledXamlOptionalChanges.Count > 0) { #>
-#include "winrt/<#=KnownNamespaces.XamlSettings#>.h"
+<#=GetCppWinRTProjectionHeaderDirective(KnownNamespaces.XamlSettings)#>
 <#  } #>
 
 #if defined _DEBUG && !defined DISABLE_XAML_GENERATED_BREAK_ON_UNHANDLED_EXCEPTION
