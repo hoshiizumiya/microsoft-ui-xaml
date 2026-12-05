@@ -3228,6 +3228,12 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                     .Select(item => item.XamlGivenPath + "\t" + item.ImplementationModule +
                         (item.UseCodeBehindPartition ? "\t:Xaml implementation unit" : String.Empty)))
                 : String.Empty;
+            if (!String.IsNullOrEmpty(modules))
+            {
+                // Re-emit the module implementations when the compiler changes, even
+                // if the XAML items and their implementation module names are unchanged.
+                modules = typeof(CompileXamlInternal).Module.ModuleVersionId.ToString("D") + "\n" + modules;
+            }
             bool changed = !String.Equals(SaveState.CppWinRTImplementationModules ?? String.Empty, modules, StringComparison.Ordinal);
             SaveState.CppWinRTImplementationModules = modules;
             return changed;

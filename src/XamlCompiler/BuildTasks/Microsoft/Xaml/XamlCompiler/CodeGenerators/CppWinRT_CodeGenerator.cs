@@ -4,8 +4,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Xaml;
+using Microsoft.UI.Xaml.Markup.Compiler.Lmr;
 
 namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
 {
@@ -46,6 +48,13 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                 throw new InvalidOperationException("Expected generated declaration marker was not found: " + marker);
             }
             return source.Substring(start).TrimEnd();
+        }
+
+        public static bool HasProjectedDependencyProperty(DependencyPropertyStep step)
+        {
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.FlattenHierarchy;
+            var property = step.OwnerType.UnderlyingType?.GetPropertyLmr(step.PropertyName + "Property", flags);
+            return property?.GetGetMethod() != null;
         }
 
         public static string GetNamespace(Type type)
@@ -411,6 +420,17 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
 
     internal class CppWinRT_CodeGenerator<T> : NativeCodeGenerator<T>
     {
+        protected string GetDependencyPropertyOwner(DependencyPropertyStep step)
+        {
+            // A published identifier is callable through the projection, including
+            // for local WinRT types whose implementation belongs to another module.
+            if (ProjectInfo.BuildXamlModules && CppWinRTProjectionDependency.HasProjectedDependencyProperty(step))
+            {
+                return step.OwnerType.CppWinRTName();
+            }
+            return step.OwnerType.CppWinRTLocalElseRef();
+        }
+
         public override string ToStringWithCulture(ICodeGenOutput codegenOutput)
         {
             return codegenOutput.CppWinRTName();

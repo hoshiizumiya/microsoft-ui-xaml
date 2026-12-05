@@ -360,7 +360,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                         {
                             var ownerType = dependencyPropertyStep.OwnerType?.UnderlyingType;
                             addCppWinRTProjectionForTypeIfNecessary(ownerType);
-                            if (ProjectInfo.BuildXamlModules && ownerType?.FullName != null)
+                            if (ProjectInfo.BuildXamlModules && ownerType?.FullName != null &&
+                                !CppWinRTProjectionDependency.HasProjectedDependencyProperty(dependencyPropertyStep))
                             {
                                 // Binding listeners refer directly to local implementations
                                 // when fetching a dependency property's static identifier.

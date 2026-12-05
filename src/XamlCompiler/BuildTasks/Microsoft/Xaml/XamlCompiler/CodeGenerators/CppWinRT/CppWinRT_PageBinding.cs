@@ -511,7 +511,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
             this.Write(this.ToStringHelper.ToStringWithCulture(child.CodeName));
             this.Write(this.ToStringHelper.ToStringWithCulture(step is RootStep ? ".get()" : ""));
             this.Write(" && ");
-            this.Write(this.ToStringHelper.ToStringWithCulture(child.OwnerType.CppWinRTLocalElseRef()));
+            this.Write(this.ToStringHelper.ToStringWithCulture(GetDependencyPropertyOwner(child)));
             this.Write("::");
             this.Write(this.ToStringHelper.ToStringWithCulture(child.PropertyName));
             this.Write("Property() == prop)\r\n                {\r\n                    auto obj = sender.as<" +
@@ -998,7 +998,7 @@ this.Write(this.ToStringHelper.ToStringWithCulture(parameter));
 
 this.Write(", ");
 
-this.Write(this.ToStringHelper.ToStringWithCulture(child.OwnerType.CppWinRTLocalElseRef()));
+this.Write(this.ToStringHelper.ToStringWithCulture(GetDependencyPropertyOwner(child)));
 
 this.Write("::");
 
