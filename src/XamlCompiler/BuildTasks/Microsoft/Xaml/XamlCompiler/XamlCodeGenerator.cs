@@ -94,10 +94,6 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                     }
 
                     var exportedModules = new List<string>();
-                    if (useCodeBehindPartition)
-                    {
-                        exportedModules.Add(":Producer");
-                    }
                     if (codeInfo.BindStatus != BindStatus.None)
                     {
                         exportedModules.Add(CppWinRTProjectionDependency.GetBindingInfoModuleName(_projectInfo.RootNamespace));
@@ -116,7 +112,10 @@ namespace Microsoft.UI.Xaml.Markup.Compiler.CodeGen
                             exportedModules: exportedModules,
                             // Standalone interfaces still use the producer header named after x:Class.
                             cppWinRTProducerHeader: codeInfo.IsApplication || useCodeBehindPartition ? null : codeInfo.ClassName.ShortName + ".g.h",
-                            ownsPageDeclarations: ownsPageDeclarations)));
+                            ownsPageDeclarations: ownsPageDeclarations,
+                            producerBaseDeclaration: useCodeBehindPartition
+                                ? CppWinRTProjectionDependency.WriteProducerBaseDeclaration(codeInfo)
+                                : null)));
                     return retList;
                 }
 

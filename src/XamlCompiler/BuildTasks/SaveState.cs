@@ -29,6 +29,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
         public string XamlFeatureControlFlags { get; set; }
         public string XamlCodeGenerationControlFlags { get; set; }
         public string CppWinRTImplementationModules { get; set; }
+        public string CppWinRTDeclarationCompilerVersion { get; set; }
         public string EnabledXamlOptionalChanges { get; set; }
         public string DisabledXamlOptionalChanges { get; set; }
         public bool? XamlTypeInfoHasMetadataProvider { get; set; }
@@ -199,6 +200,7 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
         private const string XMLNAME_XamlFeatureControlFlags = "XamlFeatureControlFlags";
         private const string XMLNAME_XamlCodeGenerationControlFlags = "XamlCodeGenerationControlFlags";
         private const string XMLNAME_CppWinRTImplementationModules = "CppWinRTImplementationModules";
+        private const string XMLNAME_CppWinRTDeclarationCompilerVersion = "CppWinRTDeclarationCompilerVersion";
         private const string XMLNAME_EnabledXamlOptionalChanges = "EnabledXamlOptionalChanges";
         private const string XMLNAME_DisabledXamlOptionalChanges = "DisabledXamlOptionalChanges";
         private const string XMLNAME_XamlTypeInfoHasMetadataProvider = "XamlTypeInfoHasMetadataProvider";
@@ -240,6 +242,10 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                                         case "CppWinRTApplicationImplementationModule":
                                         case XMLNAME_CppWinRTImplementationModules:
                                             CppWinRTImplementationModules = child.InnerText;
+                                            break;
+
+                                        case XMLNAME_CppWinRTDeclarationCompilerVersion:
+                                            CppWinRTDeclarationCompilerVersion = child.InnerText;
                                             break;
 
                                         case XMLNAME_EnabledXamlOptionalChanges:
@@ -346,6 +352,10 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
                 if (!String.IsNullOrEmpty(CppWinRTImplementationModules))
                 {
                     writer.WriteElementString(XMLNAME_CppWinRTImplementationModules, CppWinRTImplementationModules);
+                }
+                if (!String.IsNullOrEmpty(CppWinRTDeclarationCompilerVersion))
+                {
+                    writer.WriteElementString(XMLNAME_CppWinRTDeclarationCompilerVersion, CppWinRTDeclarationCompilerVersion);
                 }
                 writer.WriteElementString(XMLNAME_EnabledXamlOptionalChanges, EnabledXamlOptionalChanges);
                 writer.WriteElementString(XMLNAME_DisabledXamlOptionalChanges, DisabledXamlOptionalChanges);
