@@ -334,9 +334,11 @@ namespace UnitTests
             StringAssert.EndsWith(declarationFile.FileName, ".xaml.g.ixx");
             string declaration = declarationFile.Contents;
             StringAssert.Contains(declaration, $"export module {primaryModule}:Xaml;");
-            StringAssert.Contains(declaration, "export import :Producer;");
+            Assert.IsFalse(declaration.Contains("import :Producer;"));
             Assert.IsFalse(declaration.Contains("#include \"MainPage.g.h\""));
-            Assert.IsFalse(declaration.Contains("struct MainPage_base;"));
+            int baseDeclaration = declaration.IndexOf("struct MainPage_base;", StringComparison.Ordinal);
+            int pageTemplate = declaration.IndexOf("struct MainPageT :", StringComparison.Ordinal);
+            Assert.IsTrue(baseDeclaration >= 0 && baseDeclaration < pageTemplate);
             StringAssert.Contains(declaration, "export namespace winrt::Test::implementation");
             Assert.IsFalse(declaration.Contains($"import {primaryModule};"));
             Assert.IsFalse(declaration.Contains("XAML_IMPL_MODULE"));
