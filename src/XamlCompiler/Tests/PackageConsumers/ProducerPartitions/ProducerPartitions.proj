@@ -1,0 +1,94 @@
+<Project DefaultTargets="Verify">
+  <PropertyGroup>
+    <TestCase Condition="'$(TestCase)' == ''">Xaml</TestCase>
+    <RuntimeClass Condition="'$(RuntimeClass)' == ''">ProducerProbe.Probe</RuntimeClass>
+    <RuntimeNamespace>$([System.IO.Path]::GetFileNameWithoutExtension('$(RuntimeClass)'))</RuntimeNamespace>
+    <RuntimeName>$([System.IO.Path]::GetExtension('$(RuntimeClass)').TrimStart('.'))</RuntimeName>
+    <PrimaryModule>winrt.$(RuntimeNamespace).implementation.$(RuntimeName)</PrimaryModule>
+    <RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '../../../../../'))</RepoRoot>
+    <XamlCompilerAssembly Condition="'$(XamlCompilerAssembly)' == ''">$(RepoRoot)BuildOutput/packaging/Debug/tools/net472/Microsoft.UI.Xaml.Markup.Compiler.dll</XamlCompilerAssembly>
+    <XamlCompilerTaskPath>$(XamlCompilerAssembly)</XamlCompilerTaskPath>
+    <TestOutput Condition="'$(TestOutput)' == ''">$(RepoRoot)BuildOutput/xaml-producer-partitions/$(TestCase)/</TestOutput>
+    <_TestOutput>$([MSBuild]::NormalizeDirectory('$(TestOutput)'))</_TestOutput>
+    <XamlGeneratedOutputPath>$(_TestOutput)generated/</XamlGeneratedOutputPath>
+    <WindowsSdkPath Condition="'$(WindowsSdkPath)' == ''">$(MSBuildProgramFiles32)/Windows Kits/10/</WindowsSdkPath>
+    <WindowsSdkVersion Condition="'$(WindowsSdkVersion)' == ''">10.0.26100.0</WindowsSdkVersion>
+    <XamlLanguage>CppWinRT</XamlLanguage>
+    <CppWinRTBuildModule>true</CppWinRTBuildModule>
+  </PropertyGroup>
+
+  <Import Project="../../../Targets/Microsoft.UI.Xaml.Markup.Compiler.interop.targets" />
+
+  <ItemGroup Condition="'$(TestCase)' == 'Xaml'">
+    <ProbePage Include="$(_TestOutput)Probe.xaml">
+      <_XamlUseCodeBehindPartition>true</_XamlUseCodeBehindPartition>
+    </ProbePage>
+    <Page Include="@(ProbePage)" />
+    <WinMD Include="$(WindowsSdkPath)/UnionMetadata/$(WindowsSdkVersion)/Facade/Windows.winmd" />
+    <WinMD Include="$(WindowsSdkPath)/References/$(WindowsSdkVersion)/*/*/*.winmd" />
+    <WinMD Include="$(WinUIMetadataDirectory)/*.winmd" />
+    <WinMD Include="$(AdditionalWinMDs)" />
+  </ItemGroup>
+
+  <Target Name="CheckInputs">
+    <Error Condition="'$(TestCase)' != 'Xaml' and '$(TestCase)' != 'ProducerOnly' and '$(TestCase)' != 'IdlOnly'"
+           Text="TestCase must be Xaml, ProducerOnly, or IdlOnly." />
+    <Error Condition="'$(TestCase)' == 'Xaml' and !Exists('$(WinUIMetadataDirectory)/Microsoft.UI.Xaml.winmd')"
+           Text="Set WinUIMetadataDirectory to the directory containing Microsoft.UI.Xaml.winmd." />
+    <Error Condition="'$(CppWinRTExe)' != '' and (!Exists('$(CppWinRTExe)') or !Exists('$(ComponentWinMD)') or !Exists('$(CppWinRTReferenceResponseFile)'))"
+           Text="Set CppWinRTExe, ComponentWinMD and CppWinRTReferenceResponseFile together for native generation." />
+    <MakeDir Directories="$(_TestOutput)" />
+  </Target>
+
+  <!-- Keep the production manifest hook. Substitute only the environment around Pass 1. -->
+  <Target Name="MarkupCompilePass1" DependsOnTargets="CheckInputs" Condition="'$(TestCase)' == 'Xaml'">
+    <WriteLinesToFile File="@(ProbePage)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="&lt;Page xmlns=&quot;http://schemas.microsoft.com/winfx/2006/xaml/presentation&quot; xmlns:x=&quot;http://schemas.microsoft.com/winfx/2006/xaml&quot; x:Class=&quot;$(RuntimeClass)&quot; /&gt;" />
+    <CompileXaml Language="CppWinRT" LanguageSourceExtension=".cpp" ProjectName="ProducerProbe"
+                 RootNamespace="$(RuntimeNamespace)" ProjectPath="$(MSBuildProjectFullPath)" OutputType="Exe"
+                 OutputPath="$(XamlGeneratedOutputPath)" SavedStateFile="$(_TestOutput)State.xml" PriIndexName="ProducerProbe"
+                 ReferenceAssemblies="@(WinMD)" ReferenceAssemblyPaths="$(WinUIMetadataDirectory);$(WindowsSdkPath)/UnionMetadata/$(WindowsSdkVersion)/Facade;@(WinMD->'%(RootDir)%(Directory)'->Distinct());$(MSBuildProgramFiles32)/Reference Assemblies/Microsoft/Framework/.NETFramework/v4.7.2"
+                 WindowsSdkPath="$(WindowsSdkPath)" TargetPlatformMinVersion="$(WindowsSdkVersion)"
+                 FeatureControlFlags="CppWinRTNamedModules" IsPass1="true" CompileMode="RealBuildPass1"
+                 DisableXbfGeneration="true" XamlPages="@(ProbePage)" />
+  </Target>
+
+  <!-- The production BeforeTargets hook must have published the current manifest here. -->
+  <Target Name="CppWinRTMakeComponentProjection" DependsOnTargets="CheckInputs">
+    <Error Condition="'$(CppWinRTXamlModulesManifest)' == ''" Text="The manifest hook did not run." />
+    <ReadLinesFromFile File="$(CppWinRTXamlModulesManifest)" Condition="Exists('$(CppWinRTXamlModulesManifest)')">
+      <Output TaskParameter="Lines" ItemName="ModuleNames" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <XamlEntry Include="@(ModuleNames)" Condition="'%(ModuleNames.Identity)' == '$(PrimaryModule):Xaml'" />
+      <ProducerEntry Include="@(ModuleNames)" Condition="'%(ModuleNames.Identity)' == '$(PrimaryModule):Producer'" />
+    </ItemGroup>
+    <Error Condition="'$(TestCase)' == 'Xaml' and ('@(XamlEntry)' == '' or '@(ProducerEntry)' == '' or !Exists('$(XamlGeneratedOutputPath)Probe.xaml.g.ixx'))"
+           Text="Pass 1 must generate the interface and publish both logical names before component projection." />
+    <Error Condition="'$(TestCase)' != 'Xaml' and '@(ModuleNames)' != ''"
+           Text="The manifest still advertises modules after removal of the page." />
+    <!-- Explicitly register an authored producer for the IDL-only module case. -->
+    <MakeDir Directories="$(XamlGeneratedOutputPath)" Condition="'$(TestCase)' == 'ProducerOnly' and '$(CppWinRTExe)' != ''" />
+    <WriteLinesToFile File="$(CppWinRTXamlModulesManifest)" Lines="$(PrimaryModule):Producer" Overwrite="true"
+                      Condition="'$(TestCase)' == 'ProducerOnly' and '$(CppWinRTExe)' != ''" />
+    <PropertyGroup>
+      <ManifestArgument Condition="Exists('$(CppWinRTXamlModulesManifest)')">-xaml_modules &quot;$(CppWinRTXamlModulesManifest)&quot;</ManifestArgument>
+    </PropertyGroup>
+    <Exec Condition="'$(CppWinRTExe)' != ''"
+          Command="&quot;$(CppWinRTExe)&quot; -modules -opt -prefix -name $(RuntimeNamespace) -include $(RuntimeClass) -in &quot;$(ComponentWinMD)&quot; -comp &quot;$(_TestOutput)sources&quot; -out &quot;$(_TestOutput)component&quot; $(ManifestArgument) @&quot;$(CppWinRTReferenceResponseFile)&quot;" />
+    <PropertyGroup Condition="'$(CppWinRTExe)' != ''">
+      <ProducerPath>$(_TestOutput)component/$(RuntimeName).g.ixx</ProducerPath>
+      <HeaderPath>$(_TestOutput)component/$(RuntimeName).g.h</HeaderPath>
+      <ProducerText Condition="Exists('$(ProducerPath)')">$([System.IO.File]::ReadAllText('$(ProducerPath)'))</ProducerText>
+      <HeaderText Condition="Exists('$(HeaderPath)')">$([System.IO.File]::ReadAllText('$(HeaderPath)'))</HeaderText>
+    </PropertyGroup>
+    <Error Condition="'$(CppWinRTExe)' != '' and '$(TestCase)' == 'Xaml' and !$([System.String]::Copy('$(ProducerText)').Contains('export import :Xaml;'))"
+           Text="The producer must re-export the generated XAML partition." />
+    <Error Condition="'$(CppWinRTExe)' != '' and '$(TestCase)' == 'ProducerOnly' and (!$([System.String]::Copy('$(ProducerText)').Contains('using $(RuntimeName)T = $(RuntimeName)_base')) or $([System.String]::Copy('$(ProducerText)').Contains('import :Xaml;')))"
+           Text="A producer without XAML must export its default base alias." />
+    <Error Condition="'$(CppWinRTExe)' != '' and '$(TestCase)' == 'IdlOnly' and (Exists('$(ProducerPath)') or !$([System.String]::Copy('$(HeaderText)').Contains('__has_include')))"
+           Text="An unregistered IDL component must use the legacy header fallback." />
+  </Target>
+
+  <Target Name="Verify" DependsOnTargets="CppWinRTMakeComponentProjection" />
+</Project>

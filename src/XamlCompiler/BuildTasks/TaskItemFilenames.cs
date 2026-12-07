@@ -35,6 +35,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
 
         public string XamlResourceMapName { get; private set; }
         public string XamlComponentResourceLocation { get; private set; }
+        public string ImplementationModule { get; }
+        public bool UseCodeBehindPartition { get; }
 
         private bool _outputFileIsZeroLength;
         private bool _xbfFileIsZeroLength;
@@ -48,6 +50,8 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
 
             XamlResourceMapName = item.MSBuild_XamlResourceMapName;
             XamlComponentResourceLocation = item.MSBuild_XamlComponentResourceLocation;
+            ImplementationModule = item.MSBuild_XamlImplementationModule?.Trim();
+            UseCodeBehindPartition = item.UseCodeBehindPartition && !isApplication && !isSdkXaml;
 
             // If there is a "Link" attribute use that, otherwise use the ItemSpec
             // The Link property is where the file "appears" to live.
@@ -130,10 +134,15 @@ namespace Microsoft.UI.Xaml.Markup.Compiler
             _outputFileIsZeroLength = true;
 
             // Default is <Xaml_File_Name>.g.(i.)cs : To handle Resource Dictionaries that have no classes, and thus have empty GeneratedCodePathPrefixes
-            string generatedFileFullPath = Path.Combine(TargetFolder, FileNameNoExtension + this._srcMgr.GeneratedFileExtension);
+            string extension = _srcMgr.GeneratedFileExtension;
+            if (_srcMgr.BuildCppWinRTModules && UseCodeBehindPartition && !String.IsNullOrEmpty(ClassFullName))
+            {
+                extension = _srcMgr.IsPass1 ? ".xaml.g.ixx" : ".xaml.g.cpp";
+            }
+            string generatedFileFullPath = Path.Combine(TargetFolder, FileNameNoExtension + extension);
             if (!String.IsNullOrEmpty(this.GeneratedCodePathPrefix))
             {
-                generatedFileFullPath = this.GeneratedCodePathPrefix + this._srcMgr.GeneratedFileExtension;
+                generatedFileFullPath = this.GeneratedCodePathPrefix + extension;
             }
 
             if (File.Exists(generatedFileFullPath))
