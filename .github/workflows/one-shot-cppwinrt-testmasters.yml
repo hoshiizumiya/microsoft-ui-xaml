@@ -89,6 +89,18 @@ jobs:
           )
           msbuild src\XamlCompiler\XamlCompiler.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\compiler-chk.binlog"
           if errorlevel 1 exit /b 1
+          rem Follow Build.cmd product ordering: stage the full WinUI package before test restore.
+          msbuild Microsoft.UI.Xaml-Product.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\product-chk.binlog"
+          if errorlevel 1 exit /b 1
+          msbuild controls\dev\dll\Microsoft.UI.Xaml.Controls.vcxproj /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\controls-chk.binlog"
+          if errorlevel 1 exit /b 1
+          set "NUGET_PACKAGES="
+          call pack.component.cmd /version 3.0.0-dev
+          if errorlevel 1 exit /b 1
+          if not exist "PackageStore\Microsoft.WindowsAppSDK.WinUI.3.0.0-dev.nupkg" (
+            echo ERROR: Local WinUI component package was not produced.
+            exit /b 1
+          )
           msbuild src\XamlCompiler\XamlCompilerTests.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\tests-chk.binlog"
           if errorlevel 1 exit /b 1
           call src\XamlCompiler\copynewmasters.cmd
@@ -110,6 +122,18 @@ jobs:
           )
           msbuild src\XamlCompiler\XamlCompiler.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\compiler-fre.binlog"
           if errorlevel 1 exit /b 1
+          rem Follow Build.cmd product ordering: stage the full WinUI package before test restore.
+          msbuild Microsoft.UI.Xaml-Product.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\product-fre.binlog"
+          if errorlevel 1 exit /b 1
+          msbuild controls\dev\dll\Microsoft.UI.Xaml.Controls.vcxproj /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\controls-fre.binlog"
+          if errorlevel 1 exit /b 1
+          set "NUGET_PACKAGES="
+          call pack.component.cmd /version 3.0.0-dev
+          if errorlevel 1 exit /b 1
+          if not exist "PackageStore\Microsoft.WindowsAppSDK.WinUI.3.0.0-dev.nupkg" (
+            echo ERROR: Local WinUI component package was not produced.
+            exit /b 1
+          )
           msbuild src\XamlCompiler\XamlCompilerTests.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\tests-fre.binlog"
           if errorlevel 1 exit /b 1
           call src\XamlCompiler\copynewmasters.cmd
