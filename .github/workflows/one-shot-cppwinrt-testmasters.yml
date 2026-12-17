@@ -1,0 +1,138 @@
+name: One-shot regenerate XamlCompiler masters for C++/WinRT 3.1
+
+on:
+  push:
+    branches:
+      - automation/one-shot-cppwinrt-3-1-testmasters-20261218
+
+permissions:
+  contents: write
+
+concurrency:
+  group: one-shot-cppwinrt-testmasters
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 300
+    env:
+      TARGET_BRANCH: bump/cppwinrt
+      TARGET_SHA: 62b52a688dcacad59ba88c917564247270725693
+      CPPWINRT_VERSION: 3.1.261203.4
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      CL: /MP2
+    steps:
+      - name: Checkout exact PR revision (no automation files)
+        uses: actions/checkout@v5
+        with:
+          ref: 62b52a688dcacad59ba88c917564247270725693
+          fetch-depth: 1
+          show-progress: false
+
+      - name: Prepare runner and verify C++/WinRT package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -PropertyType DWord -Force | Out-Null
+          git config core.longpaths true
+          if ($LASTEXITCODE -ne 0) { throw 'git config failed' }
+          if ((Get-Content eng/Versions.props -Raw) -notmatch '<CppWinRTVersion>3\.1\.261203\.4</CppWinRTVersion>') {
+              throw 'Unexpected C++/WinRT package version.'
+          }
+          $feed = 'https://pkgs.dev.azure.com/shine-oss/microsoft-ui-xaml/_packaging/WinUI-Dependencies/nuget/v3/index.json'
+          $probe = Join-Path $env:RUNNER_TEMP 'cppwinrt-package-probe'
+          nuget install Microsoft.Windows.CppWinRT -Version $env:CPPWINRT_VERSION -Source $feed -OutputDirectory $probe -NonInteractive -DirectDownload -NoCache
+          $restoreExit = $LASTEXITCODE
+          if ($restoreExit -ne 0) {
+              # NuGet.config supports a local PackageStore for testing packages.
+              # Use the exact official release asset only; do not change repository feeds.
+              $package = "Microsoft.Windows.CppWinRT.$env:CPPWINRT_VERSION.nupkg"
+              $store = Join-Path $PWD 'PackageStore'
+              New-Item -ItemType Directory -Force $store | Out-Null
+              $destination = Join-Path $store $package
+              Invoke-WebRequest -Uri "https://github.com/microsoft/cppwinrt/releases/download/3.1.261204.4/$package" -OutFile $destination
+              $zip = [IO.Compression.ZipFile]::OpenRead($destination)
+              try {
+                  $entry = $zip.Entries | Where-Object { $_.FullName -eq 'Microsoft.Windows.CppWinRT.nuspec' } | Select-Object -First 1
+                  if (-not $entry) { throw 'Package nuspec missing' }
+                  $reader = [IO.StreamReader]::new($entry.Open())
+                  try { [xml]$nuspec = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                  if ($nuspec.package.metadata.id -ne 'Microsoft.Windows.CppWinRT' -or $nuspec.package.metadata.version -ne $env:CPPWINRT_VERSION) {
+                      throw 'Unexpected official release package identity'
+                  }
+              } finally { $zip.Dispose() }
+              Write-Host '::warning::Configured feed restore failed; using the exact official release nupkg from the repository local PackageStore. Feed availability is not validated.'
+              'Configured feed probe failed; official release package used locally.' | Add-Content $env:GITHUB_STEP_SUMMARY
+          } else {
+              'Configured feed restored C++/WinRT 3.1.261203.4 successfully.' | Add-Content $env:GITHUB_STEP_SUMMARY
+          }
+          New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'xamlcompiler-binlogs') | Out-Null
+          $global:LASTEXITCODE = 0
+
+      - name: Build, regenerate and compare Debug masters
+        shell: cmd
+        run: |
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          msbuild src\XamlCompiler\XamlCompiler.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\compiler-chk.binlog"
+          if errorlevel 1 exit /b 1
+          msbuild src\XamlCompiler\XamlCompilerTests.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\tests-chk.binlog"
+          if errorlevel 1 exit /b 1
+          call src\XamlCompiler\copynewmasters.cmd
+          if errorlevel 1 exit /b 1
+          call src\XamlCompiler\runtests.cmd /TestCaseFilter:"FullyQualifiedName~CodegenTests"
+          if errorlevel 1 exit /b 1
+
+      - name: Build, regenerate and compare Release masters
+        shell: cmd
+        run: |
+          call init.cmd x64fre /nopgo
+          if errorlevel 1 exit /b 1
+          msbuild src\XamlCompiler\XamlCompiler.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\compiler-fre.binlog"
+          if errorlevel 1 exit /b 1
+          msbuild src\XamlCompiler\XamlCompilerTests.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\tests-fre.binlog"
+          if errorlevel 1 exit /b 1
+          call src\XamlCompiler\copynewmasters.cmd
+          if errorlevel 1 exit /b 1
+          call src\XamlCompiler\runtests.cmd /TestCaseFilter:"FullyQualifiedName~CodegenTests"
+          if errorlevel 1 exit /b 1
+
+      - name: Commit only regenerated masters to the PR branch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'src/XamlCompiler/TestMasters/RegressionProjects'
+          $changed = @(git diff --name-only)
+          $unexpected = @($changed | Where-Object { $_ -and -not $_.StartsWith("$root/") })
+          if ($unexpected.Count) { throw "Build changed tracked files outside TestMasters: $($unexpected -join ', ')" }
+          git add -A -- $root
+          if ($LASTEXITCODE -ne 0) { throw 'git add failed' }
+          git diff --cached --stat
+          $staged = @(git diff --cached --name-only)
+          if (-not $staged.Count) {
+              'No baseline changes required.' | Add-Content $env:GITHUB_STEP_SUMMARY
+              exit 0
+          }
+          if (@($staged | Where-Object { -not $_.StartsWith("$root/") }).Count) { throw 'Unexpected staged files' }
+          git fetch --no-tags origin "refs/heads/$env:TARGET_BRANCH"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read target branch' }
+          if ((git rev-parse FETCH_HEAD).Trim() -ne $env:TARGET_SHA) { throw 'PR branch moved; refusing to push stale output' }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Regenerate XamlCompiler TestMasters for C++/WinRT 3.1'
+          if ($LASTEXITCODE -ne 0) { throw 'git commit failed' }
+          git push origin "HEAD:refs/heads/$env:TARGET_BRANCH"
+          if ($LASTEXITCODE -ne 0) { throw 'git push failed' }
+          $sha = (git rev-parse HEAD).Trim()
+          "Committed $($staged.Count) generated baseline files: $sha" | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: cppwinrt-testmasters-build-logs
+          path: ${{ runner.temp }}/xamlcompiler-binlogs/*.binlog
+          if-no-files-found: warn
+          retention-days: 7
