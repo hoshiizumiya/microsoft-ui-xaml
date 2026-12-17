@@ -1,4 +1,4 @@
-name: One-shot regenerate XamlCompiler masters for C++/WinRT 3.1
+name: Regenerate C++/WinRT 3.1 test masters with pinned product dependencies
 
 on:
   push:
@@ -17,17 +17,17 @@ jobs:
     runs-on: windows-2025-vs2026
     timeout-minutes: 300
     env:
-      TARGET_BRANCH: bump/cppwinrt
-      TARGET_SHA: 62b52a688dcacad59ba88c917564247270725693
+      TARGET_BRANCH: automation/cppwinrt-3-1-testmasters-only
+      TARGET_SHA: 93d2d2ed397b4d5513760305fe90829d7477b342
       CPPWINRT_VERSION: 3.1.261203.4
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_NOLOGO: '1'
       CL: /MP2
     steps:
-      - name: Checkout isolated Controls compatibility revision (no automation files)
+      - name: Checkout isolated regression-only upgrade (no automation files)
         uses: actions/checkout@v5
         with:
-          ref: ce5a3850822e732b8c064166312139b3702e2ef8
+          ref: 93d2d2ed397b4d5513760305fe90829d7477b342
           fetch-depth: 1
           show-progress: false
 
@@ -38,9 +38,13 @@ jobs:
           New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -PropertyType DWord -Force | Out-Null
           git config core.longpaths true
           if ($LASTEXITCODE -ne 0) { throw 'git config failed' }
-          if ((Get-Content eng/Versions.props -Raw) -notmatch '<CppWinRTVersion>3\.1\.261203\.4</CppWinRTVersion>') {
-              throw 'Unexpected C++/WinRT package version.'
+          if ((Get-Content eng/Versions.props -Raw) -notmatch '<CppWinRTVersion>2\.0\.230706\.1</CppWinRTVersion>') {
+              throw 'Product version must match the existing Internal2 static library.'
           }
+          if ((Get-Content src/XamlCompiler/Tests/Directory.Build.props -Raw) -notmatch '<CppWinRTVersion>3\.1\.261203\.4</CppWinRTVersion>') {
+              throw 'Regression projects must use C++/WinRT 3.1.'
+          }
+          'Product: 2.0.230706.1; regression projects: 3.1.261203.4. This is not full-product 3.1 validation.' | Add-Content $env:GITHUB_STEP_SUMMARY
           $feed = 'https://pkgs.dev.azure.com/shine-oss/microsoft-ui-xaml/_packaging/WinUI-Dependencies/nuget/v3/index.json'
           $probe = Join-Path $env:RUNNER_TEMP 'cppwinrt-package-probe'
           nuget install Microsoft.Windows.CppWinRT -Version $env:CPPWINRT_VERSION -Source $feed -OutputDirectory $probe -NonInteractive -DirectDownload -NoCache
@@ -113,7 +117,7 @@ jobs:
           call src\XamlCompiler\runtests.cmd /TestCaseFilter:"FullyQualifiedName~CodegenTests"
           if errorlevel 1 exit /b 1
 
-      - name: Commit only regenerated masters to the PR branch
+      - name: Commit only regenerated masters to the isolated test branch
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -132,7 +136,7 @@ jobs:
           if (@($staged | Where-Object { -not $_.StartsWith("$root/") }).Count) { throw 'Unexpected staged files' }
           git fetch --no-tags origin "refs/heads/$env:TARGET_BRANCH"
           if ($LASTEXITCODE -ne 0) { throw 'Cannot read target branch' }
-          if ((git rev-parse FETCH_HEAD).Trim() -ne $env:TARGET_SHA) { throw 'PR branch moved; refusing to push stale output' }
+          if ((git rev-parse FETCH_HEAD).Trim() -ne $env:TARGET_SHA) { throw 'Test branch moved; refusing to push stale output' }
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m 'Regenerate XamlCompiler TestMasters for C++/WinRT 3.1'
