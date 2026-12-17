@@ -76,6 +76,13 @@ jobs:
         run: |
           call init.cmd x64chk /nopgo
           if errorlevel 1 exit /b 1
+          rem Bootstrap compiler props/targets before loading projects that import them.
+          msbuild XamlCompilerPrerequisites.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\prerequisites-chk.binlog"
+          if errorlevel 1 exit /b 1
+          if not exist "BuildOutput\packaging\Debug\build\Microsoft.UI.Xaml.Markup.Compiler.props" (
+            echo ERROR: Compiler prerequisites did not stage the required props file.
+            exit /b 1
+          )
           msbuild src\XamlCompiler\XamlCompiler.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\compiler-chk.binlog"
           if errorlevel 1 exit /b 1
           msbuild src\XamlCompiler\XamlCompilerTests.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\tests-chk.binlog"
@@ -90,6 +97,13 @@ jobs:
         run: |
           call init.cmd x64fre /nopgo
           if errorlevel 1 exit /b 1
+          rem Bootstrap compiler props/targets before loading projects that import them.
+          msbuild XamlCompilerPrerequisites.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\prerequisites-fre.binlog"
+          if errorlevel 1 exit /b 1
+          if not exist "BuildOutput\packaging\Release\build\Microsoft.UI.Xaml.Markup.Compiler.props" (
+            echo ERROR: Compiler prerequisites did not stage the required props file.
+            exit /b 1
+          )
           msbuild src\XamlCompiler\XamlCompiler.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\compiler-fre.binlog"
           if errorlevel 1 exit /b 1
           msbuild src\XamlCompiler\XamlCompilerTests.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\tests-fre.binlog"
