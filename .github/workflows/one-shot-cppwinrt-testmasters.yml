@@ -24,10 +24,10 @@ jobs:
       DOTNET_NOLOGO: '1'
       CL: /MP2
     steps:
-      - name: Checkout exact PR revision (no automation files)
+      - name: Checkout isolated Controls compatibility revision (no automation files)
         uses: actions/checkout@v5
         with:
-          ref: 62b52a688dcacad59ba88c917564247270725693
+          ref: ce5a3850822e732b8c064166312139b3702e2ef8
           fetch-depth: 1
           show-progress: false
 
