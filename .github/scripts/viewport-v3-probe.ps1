@@ -27,6 +27,7 @@ Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.windows.cppw
 Expand-Archive "$probe/cppwinrt.zip" "$probe/cppwinrt-package" -Force
 $cpp = Get-ChildItem "$probe/cppwinrt-package" -Recurse -Filter cppwinrt.exe | Select-Object -First 1 -ExpandProperty FullName
 if (!$cpp) { throw 'cppwinrt.exe missing' }
+$sdkProjection = Join-Path $env:RUNNER_TEMP 'viewport-v3-sdk-projection'
 $results = [ordered]@{}
 function Check([string]$name, [scriptblock]$action) {
     Write-Host ">>> $name"
@@ -38,6 +39,7 @@ function Native([string]$exe, [string[]]$arguments, [string]$log) {
     & $exe @arguments 2>&1 | Tee-Object $log | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "$exe exited $LASTEXITCODE; see $log" }
 }
+Native $cpp @('-input','sdk','-output',$sdkProjection,'-base') "$out/cppwinrt-sdk.log"
 foreach ($kind in @('baseline','preview','stable')) {
     $dir = "$probe/$kind"
     New-Item -ItemType Directory -Force "$dir/raw","$dir/public" | Out-Null
@@ -92,7 +94,7 @@ void old_interface_call(winrt::ViewportProbe::FrameworkElement const& element)
 '@
         if ($kind -eq 'preview') { $source += [Environment]::NewLine + 'void public_call(winrt::ViewportProbe::FrameworkElement const& e) { e.InvalidateViewport(); }' }
         $source | Set-Content "$dir/consumer.cpp"
-        Native 'cl.exe' @('/nologo','/c','/std:c++20','/EHsc',"/I$dir/include","/Fo$dir/consumer.obj","$dir/consumer.cpp") "$dir/consumer.log"
+        Native 'cl.exe' @('/nologo','/c','/std:c++20','/EHsc',"/I$dir/include","/I$sdkProjection","/Fo$dir/consumer.obj","$dir/consumer.cpp") "$dir/consumer.log"
     }
 }
 foreach ($kind in @('preview','stable')) {
@@ -111,6 +113,7 @@ foreach ($kind in @('preview','stable')) {
             }
         }
         $report | Set-Content "$probe/$kind/abi-comparison.txt"
+        $report | Write-Host
     }
 }
 foreach ($kind in @('baseline','preview','stable')) {
