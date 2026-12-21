@@ -1,0 +1,38 @@
+name: InvalidateViewport same-name feature ABI experiment
+on:
+  push:
+    branches: ['experiment/frameworkelement-invalidateviewport-feature-v3']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: microsoft/setup-msbuild@v2
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Regenerate XamlOM T4 and check actual FrameworkElement IDL
+        shell: pwsh
+        run: .github/scripts/viewport-v3-t4.ps1
+      - name: Compare real feature-gated probe WinMD and latest projections
+        shell: pwsh
+        run: .github/scripts/viewport-v3-probe.ps1
+      - name: Preserve output even on failure
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: viewport-feature-v3-report
+          path: |
+            artifacts/viewport/**
+            !artifacts/viewport/probe/cppwinrt-package/**
+            !artifacts/viewport/probe/cppwinrt.zip
+          if-no-files-found: error
