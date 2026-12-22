@@ -1,0 +1,55 @@
+name: Regenerate AcrylicBrush dependency properties
+on:
+  push:
+    branches:
+      - automation/one-shot-acrylic-noise-codegen-20261223
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  regenerate:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Build product
+        shell: cmd
+        run: |
+          call init.cmd
+          if errorlevel 1 exit /b 1
+          call Build.cmd product
+          if errorlevel 1 exit /b 1
+      - name: Validate generated dependency properties
+        shell: pwsh
+        run: |
+          $h = 'controls/dev/Generated/AcrylicBrush.properties.h'
+          $cpp = 'controls/dev/Generated/AcrylicBrush.properties.cpp'
+          if (!(Select-String -Path $h -Pattern 'IsNoiseEnabled' -Quiet)) { throw 'Missing generated declaration' }
+          $source = Get-Content $cpp -Raw
+          if ($source -notmatch '(?s)#ifdef MUX_PRERELEASE\s+if \(!s_IsNoiseEnabledProperty\).*?#endif') { throw 'Missing prerelease registration guard' }
+          git diff -- $h $cpp
+          git diff --stat
+      - name: Commit generated files to PR branch
+        shell: pwsh
+        run: |
+          $base = '2554231134d56377b575b9bb1725a28534253a3f'
+          git fetch origin feat/noise
+          if ((git rev-parse FETCH_HEAD) -ne $base) { throw 'PR branch advanced; refusing to overwrite' }
+          $paths = @('controls/dev/Generated/AcrylicBrush.properties.h', 'controls/dev/Generated/AcrylicBrush.properties.cpp')
+          git add -- $paths
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { throw 'No generated changes' }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Regenerate AcrylicBrush dependency properties"
+          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+          $generated = git rev-parse HEAD
+          git worktree add --detach ../acrylic-generated $base
+          if ($LASTEXITCODE -ne 0) { throw 'Worktree failed' }
+          git -C ../acrylic-generated cherry-pick $generated
+          if ($LASTEXITCODE -ne 0) { throw 'Cherry-pick failed' }
+          git -C ../acrylic-generated push origin HEAD:refs/heads/feat/noise
+          if ($LASTEXITCODE -ne 0) { throw 'Push failed' }
