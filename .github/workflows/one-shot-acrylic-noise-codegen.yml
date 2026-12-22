@@ -20,6 +20,8 @@ jobs:
         run: |
           call init.cmd
           if errorlevel 1 exit /b 1
+          msbuild XamlCompilerPrerequisites.sln /t:Restore /p:Configuration=Debug /p:Platform=x64 /p:RestorePackagesConfig=true
+          if errorlevel 1 exit /b 1
           call Build.cmd product
           if errorlevel 1 exit /b 1
       - name: Validate generated dependency properties
