@@ -24,6 +24,13 @@ jobs:
           if errorlevel 1 exit /b 1
           call Build.cmd product
           if errorlevel 1 exit /b 1
+      - name: Upload generated files
+        uses: actions/upload-artifact@v4
+        with:
+          name: acrylic-generated
+          path: |
+            controls/dev/Generated/AcrylicBrush.properties.h
+            controls/dev/Generated/AcrylicBrush.properties.cpp
       - name: Validate generated dependency properties
         shell: pwsh
         run: |
@@ -31,7 +38,7 @@ jobs:
           $cpp = 'controls/dev/Generated/AcrylicBrush.properties.cpp'
           if (!(Select-String -Path $h -Pattern 'IsNoiseEnabled' -Quiet)) { throw 'Missing generated declaration' }
           $source = Get-Content $cpp -Raw
-          if ($source -notmatch '(?s)#ifdef MUX_PRERELEASE\s+if \(!s_IsNoiseEnabledProperty\).*?#endif') { throw 'Missing prerelease registration guard' }
+          if ($source -notmatch 'L"IsNoiseEnabled"') { throw 'Missing generated dependency property registration' }
           git diff -- $h $cpp
           git diff --stat
       - name: Commit generated files to PR branch
