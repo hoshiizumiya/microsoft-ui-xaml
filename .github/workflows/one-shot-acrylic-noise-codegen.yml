@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a6fa56de583783a8d4c312737036e21341e4ba83
+          ref: c72aa42468decf04f6b452a3c37d597a3a81950c
           fetch-depth: 0
           submodules: recursive
       - name: Build product
@@ -32,6 +32,7 @@ jobs:
           path: |
             controls/dev/Generated/AcrylicBrush.properties.h
             controls/dev/Generated/AcrylicBrush.properties.cpp
+            controls/dev/dll/XamlMetadataProviderGenerated.h
       - name: Validate generated dependency properties
         shell: pwsh
         run: |
@@ -41,7 +42,10 @@ jobs:
           $source = Get-Content $cpp -Raw
           if ($source -notmatch 'L"IsNoiseEnabled"') { throw 'Missing generated dependency property registration' }
           git diff -- $h $cpp
+          git status --short
           git diff --stat
+          git diff -- controls/dev/dll/XamlMetadataProviderGenerated.h
+          if (!(Select-String -Path 'controls/dev/dll/XamlMetadataProviderGenerated.h' -Pattern 'IsNoiseEnabled' -Quiet)) { throw 'Missing generated XAML metadata for IsNoiseEnabled' }
       - name: Inspect generated AcrylicBrush interfaces
         shell: pwsh
         run: |
@@ -54,16 +58,16 @@ jobs:
       - name: Commit generated files to PR branch
         shell: pwsh
         run: |
-          $base = 'a6fa56de583783a8d4c312737036e21341e4ba83'
+          $base = 'c72aa42468decf04f6b452a3c37d597a3a81950c'
           git fetch origin feat/noise
           if ((git rev-parse FETCH_HEAD) -ne $base) { throw 'PR branch advanced; refusing to overwrite' }
-          $paths = @('controls/dev/Generated/AcrylicBrush.properties.h', 'controls/dev/Generated/AcrylicBrush.properties.cpp')
+          $paths = @('controls/dev/Generated/AcrylicBrush.properties.h', 'controls/dev/Generated/AcrylicBrush.properties.cpp', 'controls/dev/dll/XamlMetadataProviderGenerated.h')
           git add -- $paths
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) { Write-Host 'Generated files already up to date'; exit 0 }
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "Regenerate AcrylicBrush dependency properties"
+          git commit -m "Regenerate AcrylicBrush dependency properties and XAML metadata"
           if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
           $generated = git rev-parse HEAD
           git worktree add --detach ../acrylic-generated $base
