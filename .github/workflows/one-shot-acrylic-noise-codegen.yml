@@ -13,6 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: a6fa56de583783a8d4c312737036e21341e4ba83
           fetch-depth: 0
           submodules: recursive
       - name: Build product
@@ -41,16 +42,25 @@ jobs:
           if ($source -notmatch 'L"IsNoiseEnabled"') { throw 'Missing generated dependency property registration' }
           git diff -- $h $cpp
           git diff --stat
+      - name: Inspect generated AcrylicBrush interfaces
+        shell: pwsh
+        run: |
+          $headers = Get-ChildItem -Path . -Recurse -File -Filter 'Microsoft.UI.Xaml.Media.0.h' -ErrorAction SilentlyContinue
+          foreach ($header in $headers) {
+            Write-Host $header.FullName
+            Select-String -Path $header.FullName -Pattern 'IAcrylicBrush' -Context 0,12
+          }
+          if (!$headers) { Write-Warning 'Projection header not found' }
       - name: Commit generated files to PR branch
         shell: pwsh
         run: |
-          $base = '2554231134d56377b575b9bb1725a28534253a3f'
+          $base = 'a6fa56de583783a8d4c312737036e21341e4ba83'
           git fetch origin feat/noise
           if ((git rev-parse FETCH_HEAD) -ne $base) { throw 'PR branch advanced; refusing to overwrite' }
           $paths = @('controls/dev/Generated/AcrylicBrush.properties.h', 'controls/dev/Generated/AcrylicBrush.properties.cpp')
           git add -- $paths
           git diff --cached --quiet
-          if ($LASTEXITCODE -eq 0) { throw 'No generated changes' }
+          if ($LASTEXITCODE -eq 0) { Write-Host 'Generated files already up to date'; exit 0 }
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m "Regenerate AcrylicBrush dependency properties"
