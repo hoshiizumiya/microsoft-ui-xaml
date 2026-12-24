@@ -16,6 +16,20 @@ jobs:
           ref: fd880b40734f82ba662c365b34e5e710999ea1f5
           fetch-depth: 0
           submodules: recursive
+      - name: Install Windows SDK 22621 and UWP build tools
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\Extension SDKs\Microsoft.UniversalCRT.Debug\10.0.22621.0\SDKManifest.xml"
+          if (!(Test-Path $sdk)) {
+            $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe"
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            $vs = & $vswhere -latest -products * -property installationPath
+            $args = "modify --installPath `"$vs`" --add Microsoft.VisualStudio.Component.Windows11SDK.22621 --add Microsoft.VisualStudio.ComponentGroup.UWP.VC --quiet --norestart"
+            $p = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru
+            if ($p.ExitCode -notin @(0, 3010)) { throw "Visual Studio installer failed: $($p.ExitCode)" }
+          }
+          if (!(Test-Path $sdk)) { throw "Required Universal CRT Debug extension SDK still missing: $sdk" }
       - name: Build product and tests
         shell: cmd
         run: |
