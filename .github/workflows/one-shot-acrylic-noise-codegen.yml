@@ -13,17 +13,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c72aa42468decf04f6b452a3c37d597a3a81950c
+          ref: fd880b40734f82ba662c365b34e5e710999ea1f5
           fetch-depth: 0
           submodules: recursive
-      - name: Build product
+      - name: Build product and tests
         shell: cmd
         run: |
           call init.cmd
           if errorlevel 1 exit /b 1
           msbuild XamlCompilerPrerequisites.sln /t:Restore /p:Configuration=Debug /p:Platform=x64 /p:RestorePackagesConfig=true
           if errorlevel 1 exit /b 1
-          call Build.cmd product
+          call Build.cmd prodtest
           if errorlevel 1 exit /b 1
       - name: Upload generated files
         uses: actions/upload-artifact@v4
@@ -55,24 +55,33 @@ jobs:
             Select-String -Path $header.FullName -Pattern 'IAcrylicBrush' -Context 0,12
           }
           if (!$headers) { Write-Warning 'Projection header not found' }
-      - name: Commit generated files to PR branch
-        shell: pwsh
+      - name: Create test payload
+        shell: powershell
         run: |
-          $base = 'c72aa42468decf04f6b452a3c37d597a3a81950c'
-          git fetch origin feat/noise
-          if ((git rev-parse FETCH_HEAD) -ne $base) { throw 'PR branch advanced; refusing to overwrite' }
-          $paths = @('controls/dev/Generated/AcrylicBrush.properties.h', 'controls/dev/Generated/AcrylicBrush.properties.cpp', 'controls/dev/dll/XamlMetadataProviderGenerated.h')
-          git add -- $paths
-          git diff --cached --quiet
-          if ($LASTEXITCODE -eq 0) { Write-Host 'Generated files already up to date'; exit 0 }
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "Regenerate AcrylicBrush dependency properties and XAML metadata"
-          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
-          $generated = git rev-parse HEAD
-          git worktree add --detach ../acrylic-generated $base
-          if ($LASTEXITCODE -ne 0) { throw 'Worktree failed' }
-          git -C ../acrylic-generated cherry-pick $generated
-          if ($LASTEXITCODE -ne 0) { throw 'Cherry-pick failed' }
-          git -C ../acrylic-generated push origin HEAD:refs/heads/feat/noise
-          if ($LASTEXITCODE -ne 0) { throw 'Push failed' }
+          $ErrorActionPreference = 'Stop'
+          & .\test\CreateTestPayload.ps1 -Platform x64 -Configuration chk -SkipSymbols -SkipWinUIGallery
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run Acrylic API tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location TestPayload\x64chk
+          if (!(Test-Path .\testmachine-prerun.cmd)) { throw 'Test setup script missing' }
+          & .\testmachine-prerun.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = 'Test\UnpackagedApps\MUXControlsTestApp'
+          $te = Join-Path $app 'te.exe'
+          $dll = Join-Path $app 'MUXControlsTestApp.dll'
+          $query = "@Name='*MaterialsCoverageTests*' OR @Name='*AcrylicBrushTests*'"
+          $list = & $te $dll "/select:$query" /list
+          $list | Write-Host
+          if ($LASTEXITCODE -ne 0 -or !($list -match 'IsNoiseEnabledUpdatesConnectedAcrylicBrush')) { throw 'New test not discovered' }
+          & $te $dll "/select:$query" /p:SkipConsoleWindowMinimize /outputFolder:TestResults
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acrylic-test-results
+          path: TestPayload/x64chk/TestResults
+          if-no-files-found: warn
