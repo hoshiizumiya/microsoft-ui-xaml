@@ -1,0 +1,189 @@
+name: Regenerate reviewed WinUI derivability PRs
+
+on:
+  push:
+    branches:
+      - automation/one-shot-review-unseal-20261226
+
+permissions:
+  contents: write
+
+jobs:
+  xamlom:
+    name: Regenerate XamlOM for 18 reviewed derivability PRs
+    runs-on: windows-2022
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout automation branch with all refs
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          show-progress: false
+
+      - name: Initialize once, then regenerate each PR branch sequentially
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $targets = @(
+              @{ Pr = 12009; Branch = 'patch/date-picker-flyout-unsealed'; Expected = '1388bf9c1cbf8281ddec50adc92622cc01134ef5' },
+              @{ Pr = 12010; Branch = 'patch/time-picker-flyout-unsealed'; Expected = 'b78d882b3bb160eeec749c79fae3d967418fee7a' },
+              @{ Pr = 12011; Branch = 'patch/list-picker-flyout-unsealed'; Expected = '5c3bd8df8ccd0902bb48baf53bf560905b4bd6a7' },
+              @{ Pr = 12012; Branch = 'patch/picker-flyout-unsealed'; Expected = '16137c70b10b817d5b8cc446cb2c2c0eeec80098' },
+              @{ Pr = 12013; Branch = 'patch/date-picker-flyout-presenter-unsealed'; Expected = '7cb5d2cb4888be8fb8fadc089330c31a6e729076' },
+              @{ Pr = 12014; Branch = 'patch/time-picker-flyout-presenter-unsealed'; Expected = '1a8f1ea35a7816ed77c277bfae6c26b3fddf8083' },
+              @{ Pr = 12015; Branch = 'patch/list-picker-flyout-presenter-unsealed'; Expected = 'd7920e7c7cd789cda79bdc1b9704348191b9e366' },
+              @{ Pr = 12032; Branch = 'patch/line-unsealed'; Expected = '2e1f405b213a785c1313ecdafd5cbe59c2dc54f4' },
+              @{ Pr = 12039; Branch = 'patch/rectangle-unsealed'; Expected = 'ad1c627dcb5c92a56ccc2dcca3539da8510caee3' },
+              @{ Pr = 12041; Branch = 'patch/polyline-unsealed'; Expected = '70ccdc5bf1a973fb2a1035ef4d7c601a88933ba0' },
+              @{ Pr = 12042; Branch = 'patch/polygon-unsealed'; Expected = 'e59022bb418ce4985cc507ea1fbe0a445c5e563d' },
+              @{ Pr = 12043; Branch = 'patch/pivot-panel-unsealed'; Expected = '2fc9317412d32c629ff5021bcae961b01e3e4a69' },
+              @{ Pr = 12044; Branch = 'patch/pivot-header-panel-unsealed'; Expected = 'a48a3b11120378c1a36aece16dd4d9b8c2f4a480' },
+              @{ Pr = 12273; Branch = 'patch/picker-flyout-presenter-unsealed'; Expected = '6a76c961b71e01e008b0dd7526e354e4452d840c' },
+              @{ Pr = 12274; Branch = 'patch/date-picker-flyout-item-unsealed'; Expected = 'b2faeb8026f55c0b6d2826d4ac87139014790f83' },
+              @{ Pr = 12280; Branch = 'patch/looping-selector-unsealed'; Expected = '90b8837df54e1b6a75fe62857de506d12aee4aca' },
+              @{ Pr = 12281; Branch = 'patch/looping-selector-item-unsealed'; Expected = '9a6a5cc96a57763e8da44a5abfb9ecdedc2fb26a' },
+              @{ Pr = 12282; Branch = 'patch/looping-selector-panel-unsealed'; Expected = '0d9c9d7fc9d575cfa3a52d414b32302bf759a551' }
+          )
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          # init.cmd configures a cmd.exe-local environment. Run it exactly once and
+          # persist the resulting environment to a runner-local file, then import it
+          # into this PowerShell process so every later runcodegen.cmd call inherits it.
+          $envFile = Join-Path $env:RUNNER_TEMP 'winui-initialized-env.txt'
+          $initScript = Join-Path $env:RUNNER_TEMP 'initialize-winui-once.cmd'
+          @"
+          @echo off
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          set > "$envFile"
+          "@ | Set-Content -Path $initScript -Encoding ascii
+
+          cmd /d /s /c "call `"$initScript`""
+          if ($LASTEXITCODE -ne 0) {
+              throw "init.cmd failed with exit code $LASTEXITCODE"
+          }
+          if (-not (Test-Path $envFile)) {
+              throw 'init.cmd completed but did not produce the captured environment file.'
+          }
+
+          foreach ($line in [IO.File]::ReadLines($envFile)) {
+              if ($line.StartsWith('=')) { continue }
+              if ($line -match '^([^=]+)=(.*)$') {
+                  [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+              }
+          }
+          Remove-Item $envFile, $initScript -Force
+
+          if (-not $env:RepoRoot -or -not $env:BuildOutputRoot -or -not $env:_BuildArch -or -not $env:_BuildType) {
+              throw 'The captured init.cmd environment is missing required WinUI build variables.'
+          }
+          Write-Host "Initialized WinUI once: arch=$env:_BuildArch flavor=$env:_BuildType"
+
+          $failures = [System.Collections.Generic.List[string]]::new()
+
+          foreach ($target in $targets) {
+              $pr = $target.Pr
+              $branch = $target.Branch
+
+              Write-Host "::group::PR #$pr - $branch"
+              try {
+
+              # Remove tracked/non-ignored leftovers from the previous branch while
+              # preserving ignored restore/build outputs for reuse on this runner.
+              git reset --hard HEAD
+              if ($LASTEXITCODE -ne 0) { throw "git reset failed before PR #$pr" }
+              git clean -fd
+              if ($LASTEXITCODE -ne 0) { throw "git clean failed before PR #$pr" }
+
+              git fetch origin "+refs/heads/$branch`:refs/remotes/origin/$branch"
+              if ($LASTEXITCODE -ne 0) { throw "Failed to fetch $branch" }
+
+              git switch -C $branch "origin/$branch"
+              if ($LASTEXITCODE -ne 0) { throw "Failed to switch to $branch" }
+
+              if ((git rev-parse HEAD).Trim() -ne $target.Expected) {
+                  throw "PR #$pr head moved since review; refusing to generate against a different revision."
+              }
+
+              $dirtyBefore = @(git status --porcelain=v1 -uall)
+              if ($dirtyBefore.Count -ne 0) {
+                  throw "PR #$pr checkout is not clean before codegen: $($dirtyBefore -join '; ')"
+              }
+
+              # runcodegen.cmd is the repository's canonical checked-in-file generator,
+              # but its final ERRORLEVEL is not reliable: successful runs can return 1
+              # after updatecheckedinfiles.cmd. Capture its log and trust the explicit
+              # success/failure banner emitted by runcodegen.cmd instead.
+              $codegenLog = Join-Path $env:RUNNER_TEMP "runcodegen-$pr.log"
+              cmd /d /s /c "call dxaml\xcp\runcodegen.cmd > `"$codegenLog`" 2>&1"
+              $codegenExitCode = $LASTEXITCODE
+              $codegenOutput = @(Get-Content -Path $codegenLog)
+              $codegenOutput | Write-Host
+              Remove-Item $codegenLog -Force
+
+              $reportedSuccess = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen succeeded')
+              $reportedFailure = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen FAILED')
+              $buildFailed = [bool]($codegenOutput | Select-String -SimpleMatch 'Build FAILED.')
+              if ($reportedFailure -or $buildFailed -or -not $reportedSuccess) {
+                  throw "runcodegen failed for PR #$pr ($branch); exit code $codegenExitCode, success banner=$reportedSuccess, failure banner=$reportedFailure"
+              }
+              if ($codegenExitCode -ne 0) {
+                  Write-Host "runcodegen returned $codegenExitCode after reporting success; continuing with generated-diff validation."
+              }
+
+              $tracked = @(git diff --name-only)
+              $untracked = @(git ls-files --others --exclude-standard)
+              $changed = @($tracked + $untracked | Where-Object { $_ } | Sort-Object -Unique)
+              if ($changed.Count -eq 0) {
+                  Write-Host "PR #$pr already synchronized; no commit needed."
+                  ('- PR #{0}: already synchronized; no commit.' -f $pr) | Add-Content $env:GITHUB_STEP_SUMMARY
+                  Write-Host "::endgroup::"
+                  continue
+              }
+
+              # XamlGen writes core checked-in outputs under dxaml/xcp and Phone
+              # outputs under dxaml/phone. Never let this one-shot bot rewrite source
+              # model inputs or unrelated repository files.
+              $unexpected = @($changed | Where-Object {
+                  ($_ -notmatch '^dxaml/(?:xcp|phone)/') -or
+                  ($_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/)') -or
+                  ($_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/')
+              })
+              if ($unexpected.Count -ne 0) {
+                  throw "PR #$pr codegen changed unexpected files: $($unexpected -join ', ')"
+              }
+
+              Write-Host "Generated changes for PR #${pr}:"
+              foreach ($file in $changed) { Write-Host "  $file" }
+
+              git add -A -- dxaml/xcp dxaml/phone
+              if ($LASTEXITCODE -ne 0) { throw "git add failed for PR #$pr" }
+
+              # Some canonical Phone generated files intentionally contain trailing
+              # whitespace. Match the fork's existing validation convention.
+              git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
+              if ($LASTEXITCODE -ne 0) { throw "Generated diff failed git diff --check for PR #$pr" }
+
+              git commit -m 'Regenerate XamlOM outputs'
+              if ($LASTEXITCODE -ne 0) { throw "Failed to commit generated outputs for PR #$pr" }
+
+              git push origin "HEAD:$branch"
+              if ($LASTEXITCODE -ne 0) { throw "Failed to push generated outputs to $branch" }
+
+              ('- PR #{0} (`{1}`): generated outputs committed and pushed.' -f $pr, $branch) | Add-Content $env:GITHUB_STEP_SUMMARY
+              Write-Host "::endgroup::"
+              } catch {
+                  $msg = "PR #$pr ($branch): $($_.Exception.Message)"
+                  $failures.Add($msg)
+                  Write-Host "::error::$msg"
+                  ('- PR #{0}: failed; no force push. {1}' -f $pr, $_.Exception.Message) | Add-Content $env:GITHUB_STEP_SUMMARY
+                  Write-Host "::endgroup::"
+              }
+          }
+          if ($failures.Count -gt 0) {
+              throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
+          }
