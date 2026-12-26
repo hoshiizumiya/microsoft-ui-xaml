@@ -44,7 +44,7 @@ if preserve:
 
 pattern = re.compile(r"(?m)^(?P<indent>[ \t]+)(?:public|internal)\s+(?:abstract\s+|partial\s+)*class\s+" + re.escape(type_name) + r"\b")
 found = []
-for path in (root / "XamlOM/Model").rglob("*.cs"):
+for path in list((root / "XamlOM/Model").rglob("*.cs")) + list((root / "Modules").rglob("*.cs")):
     text, bom, crlf = read(path)
     for match in pattern.finditer(text):
         found.append((path, text, bom, crlf, match))
