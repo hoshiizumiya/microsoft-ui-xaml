@@ -1,0 +1,87 @@
+name: Audit all 61 derivability PRs after canonical regeneration
+
+on:
+  push:
+    branches:
+      - automation/one-shot-review-audit-20261226
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Wait for the generation and product verification workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pending=(51959590057 51960445684 51960168895 51960687499 51961076074 51961728941 51962486270 51961269070 51962342360 51963690841 51963690866)
+          echo '## Generation and product build workflow results' >> "$GITHUB_STEP_SUMMARY"
+          for attempt in $(seq 1 105); do
+            next=()
+            for run in "${pending[@]}"; do
+              result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.status, .conclusion] | @tsv')
+              read -r status conclusion <<< "$result"
+              if [ "$status" = completed ]; then
+                echo "- [Run $run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$run): $conclusion" >> "$GITHUB_STEP_SUMMARY"
+              else
+                next+=("$run")
+              fi
+            done
+            pending=("${next[@]}")
+            if [ "${#pending[@]}" -eq 0 ]; then break; fi
+            sleep 120
+          done
+          if [ "${#pending[@]}" -ne 0 ]; then
+            echo "Timed out waiting for: ${pending[*]}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Verify the actual PR branch histories
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGETS: '[{"pr":11948,"branch":"patch/autosuggestbox-unsealed","initial":"26d1300b5459d87a17fb299ed0e5d629bb6cfade","scope":"xamlom","allowlist":false},{"pr":11990,"branch":"patch/toggleswitch-unsealed","initial":"a060c9783d43aacf40359095d1a59763f7e34f6b","scope":"xamlom","allowlist":false},{"pr":11992,"branch":"patch/text-block-unsealed","initial":"30776f20e7841a709ebf511149a503c2d9222b69","scope":"xamlom","allowlist":false},{"pr":11993,"branch":"patch/password-box-unsealed","initial":"e7c68a42f8a3b02ede9e579e2c9ae8463dcde1ba","scope":"xamlom","allowlist":false},{"pr":11994,"branch":"patch/rich-text-block-overflow-unsealed","initial":"e4bb283574bf17194016e6686d75d6d240f92a62","scope":"xamlom","allowlist":false},{"pr":11995,"branch":"patch/scroll-content-presenter-unsealed","initial":"2c66a780cad94ab34e94b20708796098ad449018","scope":"xamlom","allowlist":false},{"pr":11996,"branch":"patch/scroll-viewer-unsealed","initial":"02ef70ffba2260d626da074483eeb47d2111a3ed","scope":"xamlom","allowlist":false},{"pr":11997,"branch":"patch/semantic-zoom-unsealed","initial":"a7c72f840ecd19443790c9d73648cebcefcbc9c4","scope":"xamlom","allowlist":false},{"pr":11998,"branch":"patch/items-stack-panel-unsealed","initial":"0aa2b832894e67df7c0cbc50c13d2ff57cdd2734","scope":"xamlom","allowlist":false},{"pr":11999,"branch":"patch/rich-text-block-unsealed","initial":"f47dfdf82c594285f5476b5b6e95a47c82c165d5","scope":"xamlom","allowlist":false},{"pr":12000,"branch":"patch/items-presenter-unsealed","initial":"d1848a73014197f6b6b3cb9097dcb9a7c67dc4d7","scope":"xamlom","allowlist":false},{"pr":12001,"branch":"patch/viewbox-unsealed","initial":"84ece1a2f373c77830aeb63725d66cc623742913","scope":"xamlom","allowlist":false},{"pr":12002,"branch":"patch/wrap-grid-unsealed","initial":"e94d4b715a366d9eee79efd8162e27cdbb48e283","scope":"xamlom","allowlist":false},{"pr":12003,"branch":"patch/virtualizing-stack-panel-unsealed","initial":"ce34ca7b18fff8f90b5cb626a7eabfc8bb4aa711","scope":"xamlom","allowlist":false},{"pr":12004,"branch":"patch/image-unsealed","initial":"f49c60a3c060fbe993301d821d559394ac4599bf","scope":"xamlom","allowlist":false},{"pr":12005,"branch":"patch/variable-sized-wrap-grid-unsealed","initial":"684c4a3d24781f5c6ffbbe222189086f92d144af","scope":"xamlom","allowlist":false},{"pr":12006,"branch":"patch/border-unsealed","initial":"9bdecf24945706405070b075b686d20a6df0fde3","scope":"xamlom","allowlist":false},{"pr":12007,"branch":"patch/menu-flyout-sub-item-unsealed","initial":"3df787723e1780037ca350d3a10c27f86cba940d","scope":"xamlom","allowlist":false},{"pr":12008,"branch":"patch/symbol-icon-unsealed","initial":"fe010b6a0a4c9cccb3464c5c06c0eaa296306510","scope":"xamlom","allowlist":false},{"pr":12009,"branch":"patch/date-picker-flyout-unsealed","initial":"1388bf9c1cbf8281ddec50adc92622cc01134ef5","scope":"xamlom","allowlist":false},{"pr":12010,"branch":"patch/time-picker-flyout-unsealed","initial":"b78d882b3bb160eeec749c79fae3d967418fee7a","scope":"xamlom","allowlist":false},{"pr":12011,"branch":"patch/list-picker-flyout-unsealed","initial":"5c3bd8df8ccd0902bb48baf53bf560905b4bd6a7","scope":"xamlom","allowlist":false},{"pr":12012,"branch":"patch/picker-flyout-unsealed","initial":"16137c70b10b817d5b8cc446cb2c2c0eeec80098","scope":"xamlom","allowlist":false},{"pr":12013,"branch":"patch/date-picker-flyout-presenter-unsealed","initial":"7cb5d2cb4888be8fb8fadc089330c31a6e729076","scope":"xamlom","allowlist":false},{"pr":12014,"branch":"patch/time-picker-flyout-presenter-unsealed","initial":"1a8f1ea35a7816ed77c277bfae6c26b3fddf8083","scope":"xamlom","allowlist":false},{"pr":12015,"branch":"patch/list-picker-flyout-presenter-unsealed","initial":"d7920e7c7cd789cda79bdc1b9704348191b9e366","scope":"xamlom","allowlist":false},{"pr":12023,"branch":"patch/xaml-controls-resources-unsealed","initial":"75cb3f65460e2b262df1e2812dae59b6b2937771","scope":"controls","allowlist":false},{"pr":12024,"branch":"patch/semantic-zoom-location-unsealed","initial":"de98b37e2626614cc97c701967a531d2f2586b99","scope":"xamlom","allowlist":false},{"pr":12025,"branch":"patch/ui-element-collection-unsealed","initial":"8ef7750a2c362b167b9105444fdf756ac4d65a10","scope":"xamlom","allowlist":true},{"pr":12026,"branch":"patch/item-collection-transition-progress-unsealed","initial":"280523d29ec0c8eb18b9571cd1fade77f6c24067","scope":"controls","allowlist":false},{"pr":12027,"branch":"patch/item-collection-transition-unsealed","initial":"47a725d77f5edcf2907a251be4d0374538c634f6","scope":"controls","allowlist":false},{"pr":12028,"branch":"patch/item-collection-unsealed","initial":"50d65731e6b88244156167f0f4c0c14215696ea2","scope":"xamlom","allowlist":true},{"pr":12029,"branch":"patch/item-container-generator-unsealed","initial":"a667be0774d9622cfe65678ea759a4737eda1e69","scope":"blocked","allowlist":false},{"pr":12030,"branch":"patch/items-panel-template-unsealed","initial":"85a10a7080ac2631705033800a97671c6a0dc2ad","scope":"xamlom","allowlist":false},{"pr":12031,"branch":"patch/items-repeater-scroll-host-unsealed","initial":"33fbca5e2798de04790dba4c3d6365f1852285db","scope":"controls","allowlist":false},{"pr":12032,"branch":"patch/line-unsealed","initial":"2e1f405b213a785c1313ecdafd5cbe59c2dc54f4","scope":"xamlom","allowlist":false},{"pr":12033,"branch":"patch/selector-unsealed","initial":"727509b74c1b89afc3392cd45aeb6b95beceb37b","scope":"xamlom","allowlist":false},{"pr":12034,"branch":"patch/scroll-viewer-view-unsealed","initial":"0384f341d87ae40cd9dff5861b60810f4846a5e2","scope":"xamlom","allowlist":true},{"pr":12035,"branch":"patch/scroll-bar-unsealed","initial":"861cbd56157556ee078a928e234b8b8d855f0715","scope":"xamlom","allowlist":false},{"pr":12036,"branch":"patch/row-definition-unsealed","initial":"98d455a5890a18b2354247a1bee160110496663c","scope":"xamlom","allowlist":false},{"pr":12037,"branch":"patch/row-definition-collection-unsealed","initial":"0db04b4eefd330e2c3cd3e03936d0daf6fc54247","scope":"xamlom","allowlist":true},{"pr":12038,"branch":"patch/repeat-button-unsealed","initial":"a9a88d6b611056d857957a5e343c0150b0cb9d81","scope":"xamlom","allowlist":false},{"pr":12039,"branch":"patch/rectangle-unsealed","initial":"ad1c627dcb5c92a56ccc2dcca3539da8510caee3","scope":"xamlom","allowlist":false},{"pr":12040,"branch":"patch/popup-unsealed","initial":"0a21bf9b2749bf09c8ff1cfe77a2c5ded9d1df9d","scope":"xamlom","allowlist":false},{"pr":12041,"branch":"patch/polyline-unsealed","initial":"70ccdc5bf1a973fb2a1035ef4d7c601a88933ba0","scope":"xamlom","allowlist":false},{"pr":12042,"branch":"patch/polygon-unsealed","initial":"e59022bb418ce4985cc507ea1fbe0a445c5e563d","scope":"xamlom","allowlist":false},{"pr":12043,"branch":"patch/pivot-panel-unsealed","initial":"2fc9317412d32c629ff5021bcae961b01e3e4a69","scope":"xamlom","allowlist":false},{"pr":12044,"branch":"patch/pivot-header-panel-unsealed","initial":"a48a3b11120378c1a36aece16dd4d9b8c2f4a480","scope":"xamlom","allowlist":false},{"pr":12045,"branch":"patch/tick-bar-unsealed","initial":"91455622bf3c30b613246aef38b875d58d7bf7d2","scope":"xamlom","allowlist":false},{"pr":12046,"branch":"patch/thumb-unsealed","initial":"caed7994436094c3d7b56da23fa69f657ba5deb7","scope":"xamlom","allowlist":false},{"pr":12272,"branch":"patch/column-definition-unsealed","initial":"c001d02ae80977e7163411474118ba00eabb79ff","scope":"xamlom","allowlist":false},{"pr":12273,"branch":"patch/picker-flyout-presenter-unsealed","initial":"6a76c961b71e01e008b0dd7526e354e4452d840c","scope":"xamlom","allowlist":false},{"pr":12274,"branch":"patch/date-picker-flyout-item-unsealed","initial":"b2faeb8026f55c0b6d2826d4ac87139014790f83","scope":"xamlom","allowlist":false},{"pr":12275,"branch":"patch/control-template-unsealed","initial":"f41092a74d226c0963e76e9615eed456f46ef3a9","scope":"xamlom","allowlist":false},{"pr":12276,"branch":"patch/column-definition-collection-unsealed","initial":"690cae2bd9189d7b344e6fa334ac7d7770ee8383","scope":"xamlom","allowlist":true},{"pr":12277,"branch":"patch/hub-section-collection-unsealed","initial":"154584c430f9b7bf10a519e3f087c8b5e7b94e94","scope":"xamlom","allowlist":true},{"pr":12278,"branch":"patch/calendar-panel-unsealed","initial":"f89d9871bb7abda79865565111c6d2c129d42ae8","scope":"xamlom","allowlist":false},{"pr":12279,"branch":"patch/glyphs-unsealed","initial":"91944a93be654cb8d792738175d274c50c69ad38","scope":"xamlom","allowlist":false},{"pr":12280,"branch":"patch/looping-selector-unsealed","initial":"90b8837df54e1b6a75fe62857de506d12aee4aca","scope":"xamlom","allowlist":false},{"pr":12281,"branch":"patch/looping-selector-item-unsealed","initial":"9a6a5cc96a57763e8da44a5abfb9ecdedc2fb26a","scope":"xamlom","allowlist":false},{"pr":12282,"branch":"patch/looping-selector-panel-unsealed","initial":"0d9c9d7fc9d575cfa3a52d414b32302bf759a551","scope":"xamlom","allowlist":false}]'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, subprocess, urllib.parse
+          repo = os.environ["GITHUB_REPOSITORY"]
+          targets = json.loads(os.environ["TARGETS"])
+          def api(path):
+              return json.loads(subprocess.check_output(["gh", "api", path], text=True))
+          controls_jobs = {12023: 160652250174, 12026: 160649572184, 12027: 160649571886, 12031: 160662506779}
+          blocked = []
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write("\n## Branch-level results\n\n| PR | Actual branch head | Generated output / product status | Remaining allowlist work |\n|---|---|---|---|\n")
+              for t in targets:
+                  n = t["pr"]
+                  b = urllib.parse.quote(t["branch"], safe="/")
+                  head = api(f"repos/{repo}/git/ref/heads/{b}")["object"]["sha"]
+                  if t["scope"] == "blocked":
+                      status = "Blocked on public host/constructor design"
+                      blocked.append(n)
+                  else:
+                      cmp = api(f"repos/{repo}/compare/{t['initial']}...{head}")
+                      generated = any(c["commit"]["message"].splitlines()[0] in ("Regenerate XamlOM outputs", "Regenerate Controls XAML metadata provider") for c in cmp.get("commits", []))
+                      if t["scope"] == "controls":
+                          job = api(f"repos/{repo}/actions/jobs/{controls_jobs[n]}")
+                          status = f"Product job: {job.get('conclusion') or job.get('status')}; generated commit: {'yes' if generated else 'no new commit'}"
+                          if job.get("conclusion") != "success": blocked.append(n)
+                      elif generated:
+                          status = "Canonical XamlOM output committed"
+                      else:
+                          status = "No new canonical XamlOM commit found"
+                          blocked.append(n)
+                  remaining = "Remove newly registered type after upstream synchronization" if t["allowlist"] else ""
+                  out.write(f"| [#{n}](https://github.com/microsoft/microsoft-ui-xaml/pull/{n}) | [{head[:9]}](https://github.com/{repo}/commit/{head}) | {status} | {remaining} |\n")
+              out.write("\nThe released WinMD compatibility checker requires an unavailable package in the fork. These results do not certify WinMD compatibility or runtime test success. Review threads remain open until verified.\n")
+          if blocked:
+              print("Outstanding/blocked entries:", blocked)
+              raise SystemExit(1)
+          PY
