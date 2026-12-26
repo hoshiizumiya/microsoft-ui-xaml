@@ -1,0 +1,489 @@
+name: Regenerate versioned activation after targeted review fixes
+
+on:
+  push:
+    branches:
+      - automation/one-shot-versioned-activation-followup-20261226
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  core-gate:
+    name: Wait for core pilot product build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Require successful isolated pilot builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for job in 160651395535; do
+            for attempt in $(seq 1 210); do
+              status=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job" --jq .status)
+              if [ "$status" = completed ]; then
+                result=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job" --jq .conclusion)
+                test "$result" = success || { echo "Pilot job $job did not pass: $result"; exit 1; }
+                break
+              fi
+              sleep 30
+            done
+            test "$status" = completed || { echo "Pilot timed out: $job"; exit 1; }
+          done
+
+  template-gate:
+    name: Wait for core pilot and ControlTemplate compiler product builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Require successful isolated pilot builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for job in 160651395535 160656291165; do
+            for attempt in $(seq 1 210); do
+              status=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job" --jq .status)
+              if [ "$status" = completed ]; then
+                result=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job" --jq .conclusion)
+                test "$result" = success || { echo "Pilot job $job did not pass: $result"; exit 1; }
+                break
+              fi
+              sleep 30
+            done
+            test "$status" = completed || { echo "Pilot timed out: $job"; exit 1; }
+          done
+
+  core:
+    name: Version and regenerate ${{ matrix.group }}
+    needs: core-gate
+    runs-on: windows-2025
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - group: targeted-source-fixes
+            targets: '[{"Pr":12007,"Branch":"patch/menu-flyout-sub-item-unsealed","Expected":"ffb02dfec44b0351f355518faa7b8150c38df02c","Type":"MenuFlyoutSubItem","Preserve":false},{"Pr":12025,"Branch":"patch/ui-element-collection-unsealed","Expected":"8faec053f5c558b323ae900b2743694aed8fd5c8","Type":"UIElementCollection","Preserve":false},{"Pr":12028,"Branch":"patch/item-collection-unsealed","Expected":"d952f8d21787f28a5153cd4141eda4c21fbcf48e","Type":"ItemCollection","Preserve":false}]'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          show-progress: false
+      - name: Generate source-model and canonical XamlOM changes
+        shell: pwsh
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $targets = @(ConvertFrom-Json -InputObject $env:TARGETS)
+          $modelScript = Join-Path $env:RUNNER_TEMP 'review-versioned-activation.py'
+          Copy-Item .github/scripts/review-versioned-activation.py $modelScript
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          # init.cmd configures a cmd.exe-local environment. Run it exactly once and
+          # persist the resulting environment to a runner-local file, then import it
+          # into this PowerShell process so every later runcodegen.cmd call inherits it.
+          $envFile = Join-Path $env:RUNNER_TEMP 'winui-initialized-env.txt'
+          $initScript = Join-Path $env:RUNNER_TEMP 'initialize-winui-once.cmd'
+          @"
+          @echo off
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          set > "$envFile"
+          "@ | Set-Content -Path $initScript -Encoding ascii
+
+          cmd /d /s /c "call `"$initScript`""
+          if ($LASTEXITCODE -ne 0) {
+              throw "init.cmd failed with exit code $LASTEXITCODE"
+          }
+          if (-not (Test-Path $envFile)) {
+              throw 'init.cmd completed but did not produce the captured environment file.'
+          }
+
+          foreach ($line in [IO.File]::ReadLines($envFile)) {
+              if ($line.StartsWith('=')) { continue }
+              if ($line -match '^([^=]+)=(.*)$') {
+                  [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+              }
+          }
+          Remove-Item $envFile, $initScript -Force
+
+          if (-not $env:RepoRoot -or -not $env:BuildOutputRoot -or -not $env:_BuildArch -or -not $env:_BuildType) {
+              throw 'The captured init.cmd environment is missing required WinUI build variables.'
+          }
+          Write-Host "Initialized WinUI once: arch=$env:_BuildArch flavor=$env:_BuildType"
+
+          $failures = [System.Collections.Generic.List[string]]::new()
+
+          foreach ($target in $targets) {
+              $pr = $target.Pr
+              $branch = $target.Branch
+
+              Write-Host "::group::PR #$pr - $branch"
+              try {
+
+              # Remove tracked/non-ignored leftovers from the previous branch while
+              # preserving ignored restore/build outputs for reuse on this runner.
+              git reset --hard HEAD
+              if ($LASTEXITCODE -ne 0) { throw "git reset failed before PR #$pr" }
+              git clean -fd
+              if ($LASTEXITCODE -ne 0) { throw "git clean failed before PR #$pr" }
+
+              git fetch origin "+refs/heads/$branch`:refs/remotes/origin/$branch"
+              if ($LASTEXITCODE -ne 0) { throw "Failed to fetch $branch" }
+
+              git switch -C $branch "origin/$branch"
+              if ($LASTEXITCODE -ne 0) { throw "Failed to switch to $branch" }
+
+              if ((git rev-parse HEAD).Trim() -ne $target.Expected) {
+                  throw "PR #$pr head moved since review; refusing to generate against a different revision."
+              }
+
+              # init.cmd checks out the Gallery submodule for its own revision. Switching
+              # to an older PR must also restore its pinned submodule commit.
+              git submodule sync --recursive
+              if ($LASTEXITCODE -ne 0) { throw "Submodule sync failed for PR #$pr" }
+              git submodule update --init --recursive --checkout --force
+              if ($LASTEXITCODE -ne 0) { throw "Submodule update failed for PR #$pr" }
+
+              $dirtyBefore = @(git status --porcelain=v1 -uall)
+              if ($dirtyBefore.Count -ne 0) {
+                  throw "PR #$pr checkout is not clean before codegen: $($dirtyBefore -join '; ')"
+              }
+
+              # Source-only model update and corresponding handwritten aggregation tests.
+              $modelLog = @(python $modelScript $target.Type ($target.Preserve.ToString().ToLowerInvariant()))
+              if ($LASTEXITCODE -ne 0) { throw "Source model update failed for PR #$pr" }
+              $modelLog | Write-Host
+              $versionLine = $modelLog | Select-String -Pattern 'version=(\d+)'
+              if (-not $versionLine) { throw 'Cannot identify the model version' }
+              $version = $versionLine.Matches[0].Groups[1].Value
+              $type = $target.Type
+              $sourceChanged = @(git diff --name-only)
+              $unexpectedSource = @($sourceChanged | Where-Object { $_ -notmatch '^dxaml/xcp/tools/XCPTypesAutoGen/(?:OM|XamlOM|Modules)/.*\.cs$' -and $_ -ne 'dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp' })
+              if ($sourceChanged.Count -lt 3 -or $unexpectedSource.Count -ne 0) { throw "Unexpected source changes: $sourceChanged" }
+              git add -- dxaml/xcp/tools/XCPTypesAutoGen dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp
+              if ($LASTEXITCODE -ne 0) { throw 'Could not stage source-only changes' }
+              git diff --cached --check
+              if ($LASTEXITCODE -ne 0) { throw 'Source diff did not pass whitespace validation' }
+              git commit -m 'Version composable activation in the source model'
+              if ($LASTEXITCODE -ne 0) { throw 'Source commit failed' }
+
+              # runcodegen.cmd is the repository's canonical checked-in-file generator,
+              # but its final ERRORLEVEL is not reliable: successful runs can return 1
+              # after updatecheckedinfiles.cmd. Capture its log and trust the explicit
+              # success/failure banner emitted by runcodegen.cmd instead.
+              $codegenLog = Join-Path $env:RUNNER_TEMP "runcodegen-$pr.log"
+              cmd /d /s /c "call dxaml\xcp\runcodegen.cmd > `"$codegenLog`" 2>&1"
+              $codegenExitCode = $LASTEXITCODE
+              $codegenOutput = @(Get-Content -Path $codegenLog)
+              $codegenOutput | Write-Host
+              Remove-Item $codegenLog -Force
+
+              $reportedSuccess = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen succeeded')
+              $reportedFailure = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen FAILED')
+              $buildFailed = [bool]($codegenOutput | Select-String -SimpleMatch 'Build FAILED.')
+              if ($reportedFailure -or $buildFailed -or -not $reportedSuccess) {
+                  throw "runcodegen failed for PR #$pr ($branch); exit code $codegenExitCode, success banner=$reportedSuccess, failure banner=$reportedFailure"
+              }
+              if ($codegenExitCode -ne 0) {
+                  Write-Host "runcodegen returned $codegenExitCode after reporting success; continuing with generated-diff validation."
+              }
+
+              $tracked = @(git diff --name-only)
+              $untracked = @(git ls-files --others --exclude-standard)
+              $changed = @($tracked + $untracked | Where-Object { $_ } | Sort-Object -Unique)
+              if ($changed.Count -eq 0) { throw 'Changing the source model did not regenerate any tracked output' }
+
+              # XamlGen writes core checked-in outputs under dxaml/xcp and Phone
+              # outputs under dxaml/phone. Never let this one-shot bot rewrite source
+              # model inputs or unrelated repository files.
+              $unexpected = @($changed | Where-Object {
+                  ($_ -notmatch '^dxaml/(?:xcp|phone)/') -or
+                  ($_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/)') -or
+                  ($_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/')
+              })
+              if ($unexpected.Count -ne 0) {
+                  throw "PR #$pr codegen changed unexpected files: $($unexpected -join ', ')"
+              }
+
+              # Verify the new constructor contract and the generated factory ABI.
+              $expectedFactory = 'I' + $type + 'Factory' + $version
+              $factoryPattern = '\b' + [regex]::Escape($expectedFactory) + '\b'
+              $classPattern = '(?ms)^\s*unsealed runtimeclass\s+' + [regex]::Escape($type) + '\b.*?^\s{4}\};'
+              $idlMatches = @()
+              foreach ($file in $changed | Where-Object { $_ -match '\.idl$' }) {
+                  $idl = Get-Content $file -Raw
+                  $match = [regex]::Match($idl, $classPattern)
+                  if ($match.Success -and $match.Value -match $factoryPattern -and $match.Value -match 'contract\(Microsoft\.UI\.Xaml\.WinUIContract, 12\)') {
+                      $idlMatches += $file
+                      Write-Host $match.Value
+                  }
+              }
+              if ($idlMatches.Count -eq 0) { throw "No version-12 constructor declaration for $expectedFactory" }
+
+              $legacyFactoryPattern = '\bI' + [regex]::Escape($type) + 'Factory\b'
+              $phantomInterfacePattern = '\bI' + [regex]::Escape($type) + $version + '\b'
+              $factoryHeaders = @($changed | Where-Object { $_ -match ('(?:/' + [regex]::Escape($type) + '|/PhoneTypes)\.g\.h$') })
+              if ($factoryHeaders.Count -eq 0) { throw 'Expected generated factory header not found' }
+              foreach ($file in $factoryHeaders) {
+                  $header = Get-Content $file -Raw
+                  if ($header -notmatch $factoryPattern -or $header -match $legacyFactoryPattern -or $header -match $phantomInterfacePattern) {
+                      throw "Unexpected generated factory/instance interfaces for $type in $file"
+                  }
+              }
+
+              Write-Host "Generated changes for PR #${pr}:"
+              foreach ($file in $changed) { Write-Host "  $file" }
+
+              git add -A -- dxaml/xcp dxaml/phone
+              if ($LASTEXITCODE -ne 0) { throw "git add failed for PR #$pr" }
+
+              # Some canonical Phone generated files intentionally contain trailing
+              # whitespace. Match the fork's existing validation convention.
+              git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
+              if ($LASTEXITCODE -ne 0) { throw "Generated diff failed git diff --check for PR #$pr" }
+
+              git commit -m 'Regenerate XamlOM outputs'
+              if ($LASTEXITCODE -ne 0) { throw "Failed to commit generated outputs for PR #$pr" }
+
+              git push origin "HEAD:$branch"
+              if ($LASTEXITCODE -ne 0) { throw "Failed to push generated outputs to $branch" }
+
+              ('- PR #{0} (`{1}`): source changes and regenerated outputs committed and pushed.' -f $pr, $branch) | Add-Content $env:GITHUB_STEP_SUMMARY
+              Write-Host "::endgroup::"
+              } catch {
+                  $msg = "PR #$pr ($branch): $($_.Exception.Message)"
+                  $failures.Add($msg)
+                  Write-Host "::error::$msg"
+                  ('- PR #{0}: failed; no force push. {1}' -f $pr, $_.Exception.Message) | Add-Content $env:GITHUB_STEP_SUMMARY
+                  Write-Host "::endgroup::"
+              }
+          }
+          if ($failures.Count -gt 0) {
+              throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
+          }
+
+  template:
+    name: Version and regenerate ${{ matrix.group }}
+    needs: template-gate
+    runs-on: windows-2025
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - group: control-template
+            targets: '[{"Pr":12275,"Branch":"patch/control-template-unsealed","Expected":"fb7a46af7a299cf0f5dda7189b50c5a98661b73b","Type":"ControlTemplate","Preserve":false}]'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          show-progress: false
+      - name: Generate source-model and canonical XamlOM changes
+        shell: pwsh
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $targets = @(ConvertFrom-Json -InputObject $env:TARGETS)
+          $modelScript = Join-Path $env:RUNNER_TEMP 'review-versioned-activation.py'
+          Copy-Item .github/scripts/review-versioned-activation.py $modelScript
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          # init.cmd configures a cmd.exe-local environment. Run it exactly once and
+          # persist the resulting environment to a runner-local file, then import it
+          # into this PowerShell process so every later runcodegen.cmd call inherits it.
+          $envFile = Join-Path $env:RUNNER_TEMP 'winui-initialized-env.txt'
+          $initScript = Join-Path $env:RUNNER_TEMP 'initialize-winui-once.cmd'
+          @"
+          @echo off
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          set > "$envFile"
+          "@ | Set-Content -Path $initScript -Encoding ascii
+
+          cmd /d /s /c "call `"$initScript`""
+          if ($LASTEXITCODE -ne 0) {
+              throw "init.cmd failed with exit code $LASTEXITCODE"
+          }
+          if (-not (Test-Path $envFile)) {
+              throw 'init.cmd completed but did not produce the captured environment file.'
+          }
+
+          foreach ($line in [IO.File]::ReadLines($envFile)) {
+              if ($line.StartsWith('=')) { continue }
+              if ($line -match '^([^=]+)=(.*)$') {
+                  [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+              }
+          }
+          Remove-Item $envFile, $initScript -Force
+
+          if (-not $env:RepoRoot -or -not $env:BuildOutputRoot -or -not $env:_BuildArch -or -not $env:_BuildType) {
+              throw 'The captured init.cmd environment is missing required WinUI build variables.'
+          }
+          Write-Host "Initialized WinUI once: arch=$env:_BuildArch flavor=$env:_BuildType"
+
+          $failures = [System.Collections.Generic.List[string]]::new()
+
+          foreach ($target in $targets) {
+              $pr = $target.Pr
+              $branch = $target.Branch
+
+              Write-Host "::group::PR #$pr - $branch"
+              try {
+
+              # Remove tracked/non-ignored leftovers from the previous branch while
+              # preserving ignored restore/build outputs for reuse on this runner.
+              git reset --hard HEAD
+              if ($LASTEXITCODE -ne 0) { throw "git reset failed before PR #$pr" }
+              git clean -fd
+              if ($LASTEXITCODE -ne 0) { throw "git clean failed before PR #$pr" }
+
+              git fetch origin "+refs/heads/$branch`:refs/remotes/origin/$branch"
+              if ($LASTEXITCODE -ne 0) { throw "Failed to fetch $branch" }
+
+              git switch -C $branch "origin/$branch"
+              if ($LASTEXITCODE -ne 0) { throw "Failed to switch to $branch" }
+
+              if ((git rev-parse HEAD).Trim() -ne $target.Expected) {
+                  throw "PR #$pr head moved since review; refusing to generate against a different revision."
+              }
+
+              # init.cmd checks out the Gallery submodule for its own revision. Switching
+              # to an older PR must also restore its pinned submodule commit.
+              git submodule sync --recursive
+              if ($LASTEXITCODE -ne 0) { throw "Submodule sync failed for PR #$pr" }
+              git submodule update --init --recursive --checkout --force
+              if ($LASTEXITCODE -ne 0) { throw "Submodule update failed for PR #$pr" }
+
+              $dirtyBefore = @(git status --porcelain=v1 -uall)
+              if ($dirtyBefore.Count -ne 0) {
+                  throw "PR #$pr checkout is not clean before codegen: $($dirtyBefore -join '; ')"
+              }
+
+              # Source-only model update and corresponding handwritten aggregation tests.
+              $modelLog = @(python $modelScript $target.Type ($target.Preserve.ToString().ToLowerInvariant()))
+              if ($LASTEXITCODE -ne 0) { throw "Source model update failed for PR #$pr" }
+              $modelLog | Write-Host
+              $versionLine = $modelLog | Select-String -Pattern 'version=(\d+)'
+              if (-not $versionLine) { throw 'Cannot identify the model version' }
+              $version = $versionLine.Matches[0].Groups[1].Value
+              $type = $target.Type
+              $sourceChanged = @(git diff --name-only)
+              $unexpectedSource = @($sourceChanged | Where-Object { $_ -notmatch '^dxaml/xcp/tools/XCPTypesAutoGen/(?:OM|XamlOM|Modules)/.*\.cs$' -and $_ -ne 'dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp' })
+              if ($sourceChanged.Count -lt 3 -or $unexpectedSource.Count -ne 0) { throw "Unexpected source changes: $sourceChanged" }
+              git add -- dxaml/xcp/tools/XCPTypesAutoGen dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp
+              if ($LASTEXITCODE -ne 0) { throw 'Could not stage source-only changes' }
+              git diff --cached --check
+              if ($LASTEXITCODE -ne 0) { throw 'Source diff did not pass whitespace validation' }
+              git commit -m 'Version composable activation in the source model'
+              if ($LASTEXITCODE -ne 0) { throw 'Source commit failed' }
+
+              # runcodegen.cmd is the repository's canonical checked-in-file generator,
+              # but its final ERRORLEVEL is not reliable: successful runs can return 1
+              # after updatecheckedinfiles.cmd. Capture its log and trust the explicit
+              # success/failure banner emitted by runcodegen.cmd instead.
+              $codegenLog = Join-Path $env:RUNNER_TEMP "runcodegen-$pr.log"
+              cmd /d /s /c "call dxaml\xcp\runcodegen.cmd > `"$codegenLog`" 2>&1"
+              $codegenExitCode = $LASTEXITCODE
+              $codegenOutput = @(Get-Content -Path $codegenLog)
+              $codegenOutput | Write-Host
+              Remove-Item $codegenLog -Force
+
+              $reportedSuccess = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen succeeded')
+              $reportedFailure = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen FAILED')
+              $buildFailed = [bool]($codegenOutput | Select-String -SimpleMatch 'Build FAILED.')
+              if ($reportedFailure -or $buildFailed -or -not $reportedSuccess) {
+                  throw "runcodegen failed for PR #$pr ($branch); exit code $codegenExitCode, success banner=$reportedSuccess, failure banner=$reportedFailure"
+              }
+              if ($codegenExitCode -ne 0) {
+                  Write-Host "runcodegen returned $codegenExitCode after reporting success; continuing with generated-diff validation."
+              }
+
+              $tracked = @(git diff --name-only)
+              $untracked = @(git ls-files --others --exclude-standard)
+              $changed = @($tracked + $untracked | Where-Object { $_ } | Sort-Object -Unique)
+              if ($changed.Count -eq 0) { throw 'Changing the source model did not regenerate any tracked output' }
+
+              # XamlGen writes core checked-in outputs under dxaml/xcp and Phone
+              # outputs under dxaml/phone. Never let this one-shot bot rewrite source
+              # model inputs or unrelated repository files.
+              $unexpected = @($changed | Where-Object {
+                  ($_ -notmatch '^dxaml/(?:xcp|phone)/') -or
+                  ($_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/)') -or
+                  ($_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/')
+              })
+              if ($unexpected.Count -ne 0) {
+                  throw "PR #$pr codegen changed unexpected files: $($unexpected -join ', ')"
+              }
+
+              # Verify the new constructor contract and the generated factory ABI.
+              $expectedFactory = 'I' + $type + 'Factory' + $version
+              $factoryPattern = '\b' + [regex]::Escape($expectedFactory) + '\b'
+              $classPattern = '(?ms)^\s*unsealed runtimeclass\s+' + [regex]::Escape($type) + '\b.*?^\s{4}\};'
+              $idlMatches = @()
+              foreach ($file in $changed | Where-Object { $_ -match '\.idl$' }) {
+                  $idl = Get-Content $file -Raw
+                  $match = [regex]::Match($idl, $classPattern)
+                  if ($match.Success -and $match.Value -match $factoryPattern -and $match.Value -match 'contract\(Microsoft\.UI\.Xaml\.WinUIContract, 12\)') {
+                      $idlMatches += $file
+                      Write-Host $match.Value
+                  }
+              }
+              if ($idlMatches.Count -eq 0) { throw "No version-12 constructor declaration for $expectedFactory" }
+
+              $legacyFactoryPattern = '\bI' + [regex]::Escape($type) + 'Factory\b'
+              $phantomInterfacePattern = '\bI' + [regex]::Escape($type) + $version + '\b'
+              $factoryHeaders = @($changed | Where-Object { $_ -match ('(?:/' + [regex]::Escape($type) + '|/PhoneTypes)\.g\.h$') })
+              if ($factoryHeaders.Count -eq 0) { throw 'Expected generated factory header not found' }
+              foreach ($file in $factoryHeaders) {
+                  $header = Get-Content $file -Raw
+                  if ($header -notmatch $factoryPattern -or $header -match $legacyFactoryPattern -or $header -match $phantomInterfacePattern) {
+                      throw "Unexpected generated factory/instance interfaces for $type in $file"
+                  }
+              }
+
+              Write-Host "Generated changes for PR #${pr}:"
+              foreach ($file in $changed) { Write-Host "  $file" }
+
+              git add -A -- dxaml/xcp dxaml/phone
+              if ($LASTEXITCODE -ne 0) { throw "git add failed for PR #$pr" }
+
+              # Some canonical Phone generated files intentionally contain trailing
+              # whitespace. Match the fork's existing validation convention.
+              git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
+              if ($LASTEXITCODE -ne 0) { throw "Generated diff failed git diff --check for PR #$pr" }
+
+              git commit -m 'Regenerate XamlOM outputs'
+              if ($LASTEXITCODE -ne 0) { throw "Failed to commit generated outputs for PR #$pr" }
+
+              git push origin "HEAD:$branch"
+              if ($LASTEXITCODE -ne 0) { throw "Failed to push generated outputs to $branch" }
+
+              ('- PR #{0} (`{1}`): source changes and regenerated outputs committed and pushed.' -f $pr, $branch) | Add-Content $env:GITHUB_STEP_SUMMARY
+              Write-Host "::endgroup::"
+              } catch {
+                  $msg = "PR #$pr ($branch): $($_.Exception.Message)"
+                  $failures.Add($msg)
+                  Write-Host "::error::$msg"
+                  ('- PR #{0}: failed; no force push. {1}' -f $pr, $_.Exception.Message) | Add-Content $env:GITHUB_STEP_SUMMARY
+                  Write-Host "::endgroup::"
+              }
+          }
+          if ($failures.Count -gt 0) {
+              throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
+          }
