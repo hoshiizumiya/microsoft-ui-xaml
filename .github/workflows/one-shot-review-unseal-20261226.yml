@@ -11,7 +11,7 @@ permissions:
 jobs:
   xamlom:
     name: Regenerate XamlOM for 18 reviewed derivability PRs
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 240
 
     steps:
