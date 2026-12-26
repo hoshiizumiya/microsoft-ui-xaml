@@ -20,7 +20,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pending=(51959590057 51960445684 51960168895 51960687499 51961076074 51961728941 51962486270 51961269070 51962342360 51963690841 51963690866)
+          pending=(51959590057 51960445684 51960168895 51960687499 51961076074 51961728941 51962486270 51961269070 51962342360 51963690841 51963690866 51964583277)
           echo '## Generation and product build workflow results' >> "$GITHUB_STEP_SUMMARY"
           for attempt in $(seq 1 105); do
             next=()
@@ -55,7 +55,7 @@ jobs:
           targets = json.loads(os.environ["TARGETS"])
           def api(path):
               return json.loads(subprocess.check_output(["gh", "api", path], text=True))
-          controls_jobs = {12023: 160652250174, 12026: 160649572184, 12027: 160649571886, 12031: 160662506779}
+          controls_jobs = {12023: 160665297155, 12026: 160649572184, 12027: 160649571886, 12031: 160665296853}
           blocked = []
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
               out.write("\n## Branch-level results\n\n| PR | Actual branch head | Generated output / product status | Remaining allowlist work |\n|---|---|---|---|\n")
@@ -68,7 +68,7 @@ jobs:
                       blocked.append(n)
                   else:
                       cmp = api(f"repos/{repo}/compare/{t['initial']}...{head}")
-                      generated = any(c["commit"]["message"].splitlines()[0] in ("Regenerate XamlOM outputs", "Regenerate Controls XAML metadata provider") for c in cmp.get("commits", []))
+                      generated = any(c["commit"]["message"].splitlines()[0] in ("Regenerate XamlOM outputs", "Regenerate Controls XAML metadata provider", "Regenerate Controls XAML metadata provider and property implementation") for c in cmp.get("commits", []))
                       if t["scope"] == "controls":
                           job = api(f"repos/{repo}/actions/jobs/{controls_jobs[n]}")
                           status = f"Product job: {job.get('conclusion') or job.get('status')}; generated commit: {'yes' if generated else 'no new commit'}"
