@@ -20,11 +20,6 @@ jobs:
             expected: '2fc9317412d32c629ff5021bcae961b01e3e4a69'
             type: 'PivotPanel'
             preserve: 'true'
-          - pr: 12282
-            branch: 'experiment/review-versioned-activation-12282-20261226'
-            expected: '0d9c9d7fc9d575cfa3a52d414b32302bf759a551'
-            type: 'LoopingSelectorPanel'
-            preserve: 'false'
     runs-on: windows-2025
     timeout-minutes: 180
     steps:
@@ -55,7 +50,15 @@ jobs:
         shell: cmd
         run: |
           call init.cmd x64chk /nopgo
-          if errorlevel 1 exit /b 1
+          if not exist packages\Microsoft.MSBuildCache.Local.0.1.268-preview\build\Microsoft.MSBuildCache.Local.props (
+              timeout /t 10 /nobreak
+              call init.cmd x64chk /nopgo
+          )
+          if not exist packages\Microsoft.MSBuildCache.Local.0.1.268-preview\build\Microsoft.MSBuildCache.Local.props (
+              timeout /t 10 /nobreak
+              call init.cmd x64chk /nopgo
+          )
+          if not exist packages\Microsoft.MSBuildCache.Local.0.1.268-preview\build\Microsoft.MSBuildCache.Local.props exit /b 1
           call dxaml\xcp\runcodegen.cmd > "%RUNNER_TEMP%\runcodegen.log" 2>&1
           type "%RUNNER_TEMP%\runcodegen.log"
           findstr /C:"Code-gen FAILED" /C:"Build FAILED." "%RUNNER_TEMP%\runcodegen.log" >nul
