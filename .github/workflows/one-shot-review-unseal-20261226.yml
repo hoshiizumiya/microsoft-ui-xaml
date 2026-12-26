@@ -109,6 +109,13 @@ jobs:
                   throw "PR #$pr head moved since review; refusing to generate against a different revision."
               }
 
+              # init.cmd checks out the Gallery submodule for its own revision. Switching
+              # to an older PR must also restore its pinned submodule commit.
+              git submodule sync --recursive
+              if ($LASTEXITCODE -ne 0) { throw "Submodule sync failed for PR #$pr" }
+              git submodule update --init --recursive --checkout --force
+              if ($LASTEXITCODE -ne 0) { throw "Submodule update failed for PR #$pr" }
+
               $dirtyBefore = @(git status --porcelain=v1 -uall)
               if ($dirtyBefore.Count -ne 0) {
                   throw "PR #$pr checkout is not clean before codegen: $($dirtyBefore -join '; ')"
