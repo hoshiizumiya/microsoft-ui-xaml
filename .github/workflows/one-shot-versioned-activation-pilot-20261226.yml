@@ -1,0 +1,107 @@
+name: Validate versioned composable activation in isolated PR branches
+
+on:
+  push:
+    branches:
+      - automation/one-shot-versioned-activation-pilot-20261226
+
+permissions:
+  contents: write
+
+jobs:
+  pilot:
+    name: Validate PR #${{ matrix.pr }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 12001
+            branch: 'experiment/review-versioned-activation-12001-20261226'
+            expected: '84ece1a2f373c77830aeb63725d66cc623742913'
+            type: 'Viewbox'
+            preserve: 'true'
+          - pr: 12043
+            branch: 'experiment/review-versioned-activation-12043-20261226'
+            expected: '2fc9317412d32c629ff5021bcae961b01e3e4a69'
+            type: 'PivotPanel'
+            preserve: 'true'
+          - pr: 12282
+            branch: 'experiment/review-versioned-activation-12282-20261226'
+            expected: '0d9c9d7fc9d575cfa3a52d414b32302bf759a551'
+            type: 'LoopingSelectorPanel'
+            preserve: 'false'
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          show-progress: false
+      - name: Apply opt-in model change to isolated branch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $script = Join-Path $env:RUNNER_TEMP 'review-versioned-activation.py'
+          Copy-Item .github/scripts/review-versioned-activation.py $script
+          git switch -C '${{ matrix.branch }}' 'origin/${{ matrix.branch }}'
+          if ($LASTEXITCODE -ne 0) { throw 'Pilot checkout failed' }
+          if ((git rev-parse HEAD).Trim() -ne '${{ matrix.expected }}') { throw 'Pilot branch head moved' }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python $script '${{ matrix.type }}' '${{ matrix.preserve }}'
+          if ($LASTEXITCODE -ne 0) { throw 'Source model update failed' }
+          $changed = @(git diff --name-only)
+          if ($changed.Count -lt 3 -or @($changed | Where-Object { $_ -notmatch '^dxaml/xcp/tools/XCPTypesAutoGen/(OM|XamlOM)/.*\.cs$' }).Count -gt 0) { throw "Unexpected source changes: $changed" }
+          git add -- dxaml/xcp/tools/XCPTypesAutoGen/OM dxaml/xcp/tools/XCPTypesAutoGen/XamlOM
+          git commit -m 'Version composable activation in the source model'
+          if ($LASTEXITCODE -ne 0) { throw 'Source commit failed' }
+
+      - name: Run canonical XamlOM generator
+        shell: cmd
+        run: |
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          call dxaml\xcp\runcodegen.cmd > "%RUNNER_TEMP%\runcodegen.log" 2>&1
+          type "%RUNNER_TEMP%\runcodegen.log"
+          findstr /C:"Code-gen FAILED" /C:"Build FAILED." "%RUNNER_TEMP%\runcodegen.log" >nul
+          if not errorlevel 1 exit /b 1
+          findstr /C:"Code-gen succeeded" "%RUNNER_TEMP%\runcodegen.log" >nul
+          if errorlevel 1 exit /b 1
+          exit /b 0
+
+      - name: Review generated files and commit isolated experiment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $type = '${{ matrix.type }}'
+          $changed = @(git diff --name-only)
+          $untracked = @(git ls-files --others --exclude-standard)
+          $unexpected = @($changed + $untracked | Where-Object { $_ -and (($_ -notmatch '^dxaml/(?:xcp|phone)/') -or ($_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/)') -or ($_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/')) })
+          if ($unexpected.Count -ne 0) { throw "Unexpected generated files: $unexpected" }
+          if ($changed.Count -eq 0) { throw 'No generated changes after model change' }
+          # Print the actual generated declarations for manual ABI review.
+          foreach ($file in $changed | Where-Object { $_ -match '\.idl$' }) {
+              Select-String -Path $file -Pattern "runtimeclass $type\b" -Context 5,25 | Write-Host
+          }
+          git add -A -- dxaml/xcp dxaml/phone
+          git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
+          if ($LASTEXITCODE -ne 0) { throw 'Generated diff did not pass validation' }
+          git commit -m 'Regenerate XamlOM outputs'
+          if ($LASTEXITCODE -ne 0) { throw 'Generated commit failed' }
+          git push origin "HEAD:${{ matrix.branch }}"
+          if ($LASTEXITCODE -ne 0) { throw 'Pilot push failed' }
+
+      - name: Build WinUI product and compile MIDL and native factories
+        shell: cmd
+        run: |
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          call Build.cmd product /nomock /restore /q
+          if errorlevel 1 exit /b 1
+
+      - name: Record generated provider status
+        shell: pwsh
+        run: |
+          git status --short
+          git diff --stat
+          'Product build passed; inspect WinMD ABI and generated interfaces before promoting the experiment.' | Add-Content $env:GITHUB_STEP_SUMMARY
