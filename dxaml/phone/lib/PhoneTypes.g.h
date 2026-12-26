@@ -2102,6 +2102,7 @@ typedef Private::ReferenceTrackerRuntimeClass<
 typedef Private::ReferenceTrackerRuntimeClass<
     ABI::Microsoft::UI::Xaml::Controls::Primitives::ILoopingSelectorPanel,
     ABI::Microsoft::UI::Xaml::Controls::Primitives::IScrollSnapPointsInfo,
+    ABI::Microsoft::UI::Xaml::Controls::Primitives::ILoopingSelectorPanel2,
     ABI::Microsoft::UI::Xaml::IFrameworkElementOverrides,
     ABI::Microsoft::UI::Xaml::IUIElementOverrides,
     wrl::ComposableBase<ABI::Microsoft::UI::Xaml::Controls::ICanvasFactory>>
@@ -2662,7 +2663,7 @@ namespace ABI { namespace Microsoft { namespace UI { namespace Xaml { namespace 
     };
     class LoopingSelectorPanelFactory
         :
-        public wrl::AgileActivationFactory<ABI::Microsoft::UI::Xaml::Controls::Primitives::ILoopingSelectorPanelFactory>
+        public wrl::AgileActivationFactory<ABI::Microsoft::UI::Xaml::Controls::Primitives::ILoopingSelectorPanelFactory, ABI::Microsoft::UI::Xaml::Controls::Primitives::ILoopingSelectorPanelFactory2>
     {
 
     friend class LoopingSelectorPanelGenerated;
