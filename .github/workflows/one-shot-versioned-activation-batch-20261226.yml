@@ -172,7 +172,7 @@ jobs:
                   throw "PR #$pr checkout is not clean before codegen: $($dirtyBefore -join '; ')"
               }
 
-              # Make a source-only commit first. Never modify generated files directly.
+              # Source-only model update and corresponding handwritten aggregation tests.
               $modelLog = @(python $modelScript $target.Type ($target.Preserve.ToString().ToLowerInvariant()))
               if ($LASTEXITCODE -ne 0) { throw "Source model update failed for PR #$pr" }
               $modelLog | Write-Host
@@ -181,7 +181,16 @@ jobs:
               $version = $versionLine.Matches[0].Groups[1].Value
               $type = $target.Type
               $sourceChanged = @(git diff --name-only)
-              $unexpectedSource = @($sourceChanged | Where-Object { $_ -notmatch '^dxaml/xcp/tools/XCPTypesAutoGen/(?:OM|XamlOM|Modules)/.*\.cs
+              $unexpectedSource = @($sourceChanged | Where-Object { $_ -notmatch '^dxaml/xcp/tools/XCPTypesAutoGen/(?:OM|XamlOM|Modules)/.*\.cs$' -and $_ -ne 'dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp' })
+              if ($sourceChanged.Count -lt 3 -or $unexpectedSource.Count -ne 0) { throw "Unexpected source changes: $sourceChanged" }
+              git add -- dxaml/xcp/tools/XCPTypesAutoGen dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp
+              if ($LASTEXITCODE -ne 0) { throw 'Could not stage source-only changes' }
+              git diff --cached --check
+              if ($LASTEXITCODE -ne 0) { throw 'Source diff did not pass whitespace validation' }
+              git commit -m 'Version composable activation in the source model'
+              if ($LASTEXITCODE -ne 0) { throw 'Source commit failed' }
+
+              # runcodegen.cmd is the repository's canonical checked-in-file generator,
               # but its final ERRORLEVEL is not reliable: successful runs can return 1
               # after updatecheckedinfiles.cmd. Capture its log and trust the explicit
               # success/failure banner emitted by runcodegen.cmd instead.
@@ -219,13 +228,33 @@ jobs:
                   throw "PR #$pr codegen changed unexpected files: $($unexpected -join ', ')"
               }
 
-              # Verify that the official generator emitted the new constructor only under
-              # WinUIContract 12, and did not introduce an empty instance interface.
-              $expectedFactory = "I${type}Factory${version}"
+              # Verify the new constructor contract and the generated factory ABI.
+              $expectedFactory = 'I' + $type + 'Factory' + $version
               $factoryPattern = '\b' + [regex]::Escape($expectedFactory) + '\b'
               $classPattern = '(?ms)^\s*unsealed runtimeclass\s+' + [regex]::Escape($type) + '\b.*?^\s{4}\};'
               $idlMatches = @()
-              foreach ($file in $changed | Where-Object { $_ -match '\.idl
+              foreach ($file in $changed | Where-Object { $_ -match '\.idl$' }) {
+                  $idl = Get-Content $file -Raw
+                  $match = [regex]::Match($idl, $classPattern)
+                  if ($match.Success -and $match.Value -match $factoryPattern -and $match.Value -match 'contract\(Microsoft\.UI\.Xaml\.WinUIContract, 12\)') {
+                      $idlMatches += $file
+                      Write-Host $match.Value
+                  }
+              }
+              if ($idlMatches.Count -eq 0) { throw "No version-12 constructor declaration for $expectedFactory" }
+
+              $legacyFactoryPattern = '\bI' + [regex]::Escape($type) + 'Factory\b'
+              $phantomInterfacePattern = '\bI' + [regex]::Escape($type) + $version + '\b'
+              $factoryHeaders = @($changed | Where-Object { $_ -match ('(?:/' + [regex]::Escape($type) + '|/PhoneTypes)\.g\.h$') })
+              if ($factoryHeaders.Count -eq 0) { throw 'Expected generated factory header not found' }
+              foreach ($file in $factoryHeaders) {
+                  $header = Get-Content $file -Raw
+                  if ($header -notmatch $factoryPattern -or $header -match $legacyFactoryPattern -or $header -match $phantomInterfacePattern) {
+                      throw "Unexpected generated factory/instance interfaces for $type in $file"
+                  }
+              }
+
+              Write-Host "Generated changes for PR #${pr}:"
               foreach ($file in $changed) { Write-Host "  $file" }
 
               git add -A -- dxaml/xcp dxaml/phone
@@ -255,334 +284,6 @@ jobs:
           if ($failures.Count -gt 0) {
               throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
           }
- -and $_ -ne 'dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp' })
-              if ($sourceChanged.Count -lt 3 -or $unexpectedSource.Count -ne 0) { throw "Unexpected source changes: $sourceChanged" }
-              git add -- dxaml/xcp/tools/XCPTypesAutoGen dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp
-              if ($LASTEXITCODE -ne 0) { throw 'Could not stage source-only changes' }
-              git diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw 'Source diff did not pass whitespace validation' }
-              git commit -m 'Version composable activation in the source model'
-              if ($LASTEXITCODE -ne 0) { throw 'Source commit failed' }
-
-              # runcodegen.cmd is the repository's canonical checked-in-file generator,
-              # but its final ERRORLEVEL is not reliable: successful runs can return 1
-              # after updatecheckedinfiles.cmd. Capture its log and trust the explicit
-              # success/failure banner emitted by runcodegen.cmd instead.
-              $codegenLog = Join-Path $env:RUNNER_TEMP "runcodegen-$pr.log"
-              cmd /d /s /c "call dxaml\xcp\runcodegen.cmd > `"$codegenLog`" 2>&1"
-              $codegenExitCode = $LASTEXITCODE
-              $codegenOutput = @(Get-Content -Path $codegenLog)
-              $codegenOutput | Write-Host
-              Remove-Item $codegenLog -Force
-
-              $reportedSuccess = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen succeeded')
-              $reportedFailure = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen FAILED')
-              $buildFailed = [bool]($codegenOutput | Select-String -SimpleMatch 'Build FAILED.')
-              if ($reportedFailure -or $buildFailed -or -not $reportedSuccess) {
-                  throw "runcodegen failed for PR #$pr ($branch); exit code $codegenExitCode, success banner=$reportedSuccess, failure banner=$reportedFailure"
-              }
-              if ($codegenExitCode -ne 0) {
-                  Write-Host "runcodegen returned $codegenExitCode after reporting success; continuing with generated-diff validation."
-              }
-
-              $tracked = @(git diff --name-only)
-              $untracked = @(git ls-files --others --exclude-standard)
-              $changed = @($tracked + $untracked | Where-Object { $_ } | Sort-Object -Unique)
-              if ($changed.Count -eq 0) {
-                  Write-Host "PR #$pr already synchronized; no commit needed."
-                  ('- PR #{0}: already synchronized; no commit.' -f $pr) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-                  continue
-              }
-
-              # XamlGen writes core checked-in outputs under dxaml/xcp and Phone
-              # outputs under dxaml/phone. Never let this one-shot bot rewrite source
-              # model inputs or unrelated repository files.
-              $unexpected = @($changed | Where-Object {
-                  ($_ -notmatch '^dxaml/(?:xcp|phone)/') -or
-                  ($_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/)') -or
-                  ($_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/')
-              })
-              if ($unexpected.Count -ne 0) {
-                  throw "PR #$pr codegen changed unexpected files: $($unexpected -join ', ')"
-              }
-
-              Write-Host "Generated changes for PR #${pr}:"
-              foreach ($file in $changed) { Write-Host "  $file" }
-
-              git add -A -- dxaml/xcp dxaml/phone
-              if ($LASTEXITCODE -ne 0) { throw "git add failed for PR #$pr" }
-
-              # Some canonical Phone generated files intentionally contain trailing
-              # whitespace. Match the fork's existing validation convention.
-              git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw "Generated diff failed git diff --check for PR #$pr" }
-
-              git commit -m 'Regenerate XamlOM outputs'
-              if ($LASTEXITCODE -ne 0) { throw "Failed to commit generated outputs for PR #$pr" }
-
-              git push origin "HEAD:$branch"
-              if ($LASTEXITCODE -ne 0) { throw "Failed to push generated outputs to $branch" }
-
-              ('- PR #{0} (`{1}`): generated outputs committed and pushed.' -f $pr, $branch) | Add-Content $env:GITHUB_STEP_SUMMARY
-              Write-Host "::endgroup::"
-              } catch {
-                  $msg = "PR #$pr ($branch): $($_.Exception.Message)"
-                  $failures.Add($msg)
-                  Write-Host "::error::$msg"
-                  ('- PR #{0}: failed; no force push. {1}' -f $pr, $_.Exception.Message) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-              }
-          }
-          if ($failures.Count -gt 0) {
-              throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
-          }
- }) {
-                  $idl = Get-Content $file -Raw
-                  $match = [regex]::Match($idl, $classPattern)
-                  if ($match.Success -and $match.Value -match $factoryPattern -and $match.Value -match 'contract\(Microsoft\.UI\.Xaml\.WinUIContract, 12\)') {
-                      $idlMatches += $file
-                      Write-Host $match.Value
-                  }
-              }
-              if ($idlMatches.Count -eq 0) { throw "No version-12 constructor declaration for $expectedFactory" }
-
-              $legacyFactoryPattern = '\bI' + [regex]::Escape($type) + 'Factory\b'
-              $phantomInterfacePattern = '\bI' + [regex]::Escape($type) + $version + '\b'
-              $factoryHeaders = @($changed | Where-Object { $_ -match ('(?:/' + [regex]::Escape($type) + '|/PhoneTypes)\.g\.h
-              foreach ($file in $changed) { Write-Host "  $file" }
-
-              git add -A -- dxaml/xcp dxaml/phone
-              if ($LASTEXITCODE -ne 0) { throw "git add failed for PR #$pr" }
-
-              # Some canonical Phone generated files intentionally contain trailing
-              # whitespace. Match the fork's existing validation convention.
-              git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw "Generated diff failed git diff --check for PR #$pr" }
-
-              git commit -m 'Regenerate XamlOM outputs'
-              if ($LASTEXITCODE -ne 0) { throw "Failed to commit generated outputs for PR #$pr" }
-
-              git push origin "HEAD:$branch"
-              if ($LASTEXITCODE -ne 0) { throw "Failed to push generated outputs to $branch" }
-
-              ('- PR #{0} (`{1}`): generated outputs committed and pushed.' -f $pr, $branch) | Add-Content $env:GITHUB_STEP_SUMMARY
-              Write-Host "::endgroup::"
-              } catch {
-                  $msg = "PR #$pr ($branch): $($_.Exception.Message)"
-                  $failures.Add($msg)
-                  Write-Host "::error::$msg"
-                  ('- PR #{0}: failed; no force push. {1}' -f $pr, $_.Exception.Message) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-              }
-          }
-          if ($failures.Count -gt 0) {
-              throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
-          }
- -and $_ -ne 'dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp' })
-              if ($sourceChanged.Count -lt 3 -or $unexpectedSource.Count -ne 0) { throw "Unexpected source changes: $sourceChanged" }
-              git add -- dxaml/xcp/tools/XCPTypesAutoGen dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp
-              if ($LASTEXITCODE -ne 0) { throw 'Could not stage source-only changes' }
-              git diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw 'Source diff did not pass whitespace validation' }
-              git commit -m 'Version composable activation in the source model'
-              if ($LASTEXITCODE -ne 0) { throw 'Source commit failed' }
-
-              # runcodegen.cmd is the repository's canonical checked-in-file generator,
-              # but its final ERRORLEVEL is not reliable: successful runs can return 1
-              # after updatecheckedinfiles.cmd. Capture its log and trust the explicit
-              # success/failure banner emitted by runcodegen.cmd instead.
-              $codegenLog = Join-Path $env:RUNNER_TEMP "runcodegen-$pr.log"
-              cmd /d /s /c "call dxaml\xcp\runcodegen.cmd > `"$codegenLog`" 2>&1"
-              $codegenExitCode = $LASTEXITCODE
-              $codegenOutput = @(Get-Content -Path $codegenLog)
-              $codegenOutput | Write-Host
-              Remove-Item $codegenLog -Force
-
-              $reportedSuccess = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen succeeded')
-              $reportedFailure = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen FAILED')
-              $buildFailed = [bool]($codegenOutput | Select-String -SimpleMatch 'Build FAILED.')
-              if ($reportedFailure -or $buildFailed -or -not $reportedSuccess) {
-                  throw "runcodegen failed for PR #$pr ($branch); exit code $codegenExitCode, success banner=$reportedSuccess, failure banner=$reportedFailure"
-              }
-              if ($codegenExitCode -ne 0) {
-                  Write-Host "runcodegen returned $codegenExitCode after reporting success; continuing with generated-diff validation."
-              }
-
-              $tracked = @(git diff --name-only)
-              $untracked = @(git ls-files --others --exclude-standard)
-              $changed = @($tracked + $untracked | Where-Object { $_ } | Sort-Object -Unique)
-              if ($changed.Count -eq 0) {
-                  Write-Host "PR #$pr already synchronized; no commit needed."
-                  ('- PR #{0}: already synchronized; no commit.' -f $pr) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-                  continue
-              }
-
-              # XamlGen writes core checked-in outputs under dxaml/xcp and Phone
-              # outputs under dxaml/phone. Never let this one-shot bot rewrite source
-              # model inputs or unrelated repository files.
-              $unexpected = @($changed | Where-Object {
-                  ($_ -notmatch '^dxaml/(?:xcp|phone)/') -or
-                  ($_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/)') -or
-                  ($_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/')
-              })
-              if ($unexpected.Count -ne 0) {
-                  throw "PR #$pr codegen changed unexpected files: $($unexpected -join ', ')"
-              }
-
-              Write-Host "Generated changes for PR #${pr}:"
-              foreach ($file in $changed) { Write-Host "  $file" }
-
-              git add -A -- dxaml/xcp dxaml/phone
-              if ($LASTEXITCODE -ne 0) { throw "git add failed for PR #$pr" }
-
-              # Some canonical Phone generated files intentionally contain trailing
-              # whitespace. Match the fork's existing validation convention.
-              git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw "Generated diff failed git diff --check for PR #$pr" }
-
-              git commit -m 'Regenerate XamlOM outputs'
-              if ($LASTEXITCODE -ne 0) { throw "Failed to commit generated outputs for PR #$pr" }
-
-              git push origin "HEAD:$branch"
-              if ($LASTEXITCODE -ne 0) { throw "Failed to push generated outputs to $branch" }
-
-              ('- PR #{0} (`{1}`): generated outputs committed and pushed.' -f $pr, $branch) | Add-Content $env:GITHUB_STEP_SUMMARY
-              Write-Host "::endgroup::"
-              } catch {
-                  $msg = "PR #$pr ($branch): $($_.Exception.Message)"
-                  $failures.Add($msg)
-                  Write-Host "::error::$msg"
-                  ('- PR #{0}: failed; no force push. {1}' -f $pr, $_.Exception.Message) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-              }
-          }
-          if ($failures.Count -gt 0) {
-              throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
-          }
-) })
-              if ($factoryHeaders.Count -eq 0) { throw 'Expected generated factory header not found' }
-              foreach ($file in $factoryHeaders) {
-                  $header = Get-Content $file -Raw
-                  if ($header -notmatch $factoryPattern -or $header -match $legacyFactoryPattern -or $header -match $phantomInterfacePattern) {
-                      throw "Unexpected generated factory/instance interfaces for $type in $file"
-                  }
-              }
-
-              Write-Host "Generated changes for PR #${pr}:"
-              foreach ($file in $changed) { Write-Host "  $file" }
-
-              git add -A -- dxaml/xcp dxaml/phone
-              if ($LASTEXITCODE -ne 0) { throw "git add failed for PR #$pr" }
-
-              # Some canonical Phone generated files intentionally contain trailing
-              # whitespace. Match the fork's existing validation convention.
-              git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw "Generated diff failed git diff --check for PR #$pr" }
-
-              git commit -m 'Regenerate XamlOM outputs'
-              if ($LASTEXITCODE -ne 0) { throw "Failed to commit generated outputs for PR #$pr" }
-
-              git push origin "HEAD:$branch"
-              if ($LASTEXITCODE -ne 0) { throw "Failed to push generated outputs to $branch" }
-
-              ('- PR #{0} (`{1}`): generated outputs committed and pushed.' -f $pr, $branch) | Add-Content $env:GITHUB_STEP_SUMMARY
-              Write-Host "::endgroup::"
-              } catch {
-                  $msg = "PR #$pr ($branch): $($_.Exception.Message)"
-                  $failures.Add($msg)
-                  Write-Host "::error::$msg"
-                  ('- PR #{0}: failed; no force push. {1}' -f $pr, $_.Exception.Message) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-              }
-          }
-          if ($failures.Count -gt 0) {
-              throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
-          }
- -and $_ -ne 'dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp' })
-              if ($sourceChanged.Count -lt 3 -or $unexpectedSource.Count -ne 0) { throw "Unexpected source changes: $sourceChanged" }
-              git add -- dxaml/xcp/tools/XCPTypesAutoGen dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp
-              if ($LASTEXITCODE -ne 0) { throw 'Could not stage source-only changes' }
-              git diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw 'Source diff did not pass whitespace validation' }
-              git commit -m 'Version composable activation in the source model'
-              if ($LASTEXITCODE -ne 0) { throw 'Source commit failed' }
-
-              # runcodegen.cmd is the repository's canonical checked-in-file generator,
-              # but its final ERRORLEVEL is not reliable: successful runs can return 1
-              # after updatecheckedinfiles.cmd. Capture its log and trust the explicit
-              # success/failure banner emitted by runcodegen.cmd instead.
-              $codegenLog = Join-Path $env:RUNNER_TEMP "runcodegen-$pr.log"
-              cmd /d /s /c "call dxaml\xcp\runcodegen.cmd > `"$codegenLog`" 2>&1"
-              $codegenExitCode = $LASTEXITCODE
-              $codegenOutput = @(Get-Content -Path $codegenLog)
-              $codegenOutput | Write-Host
-              Remove-Item $codegenLog -Force
-
-              $reportedSuccess = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen succeeded')
-              $reportedFailure = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen FAILED')
-              $buildFailed = [bool]($codegenOutput | Select-String -SimpleMatch 'Build FAILED.')
-              if ($reportedFailure -or $buildFailed -or -not $reportedSuccess) {
-                  throw "runcodegen failed for PR #$pr ($branch); exit code $codegenExitCode, success banner=$reportedSuccess, failure banner=$reportedFailure"
-              }
-              if ($codegenExitCode -ne 0) {
-                  Write-Host "runcodegen returned $codegenExitCode after reporting success; continuing with generated-diff validation."
-              }
-
-              $tracked = @(git diff --name-only)
-              $untracked = @(git ls-files --others --exclude-standard)
-              $changed = @($tracked + $untracked | Where-Object { $_ } | Sort-Object -Unique)
-              if ($changed.Count -eq 0) {
-                  Write-Host "PR #$pr already synchronized; no commit needed."
-                  ('- PR #{0}: already synchronized; no commit.' -f $pr) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-                  continue
-              }
-
-              # XamlGen writes core checked-in outputs under dxaml/xcp and Phone
-              # outputs under dxaml/phone. Never let this one-shot bot rewrite source
-              # model inputs or unrelated repository files.
-              $unexpected = @($changed | Where-Object {
-                  ($_ -notmatch '^dxaml/(?:xcp|phone)/') -or
-                  ($_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/)') -or
-                  ($_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/')
-              })
-              if ($unexpected.Count -ne 0) {
-                  throw "PR #$pr codegen changed unexpected files: $($unexpected -join ', ')"
-              }
-
-              Write-Host "Generated changes for PR #${pr}:"
-              foreach ($file in $changed) { Write-Host "  $file" }
-
-              git add -A -- dxaml/xcp dxaml/phone
-              if ($LASTEXITCODE -ne 0) { throw "git add failed for PR #$pr" }
-
-              # Some canonical Phone generated files intentionally contain trailing
-              # whitespace. Match the fork's existing validation convention.
-              git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw "Generated diff failed git diff --check for PR #$pr" }
-
-              git commit -m 'Regenerate XamlOM outputs'
-              if ($LASTEXITCODE -ne 0) { throw "Failed to commit generated outputs for PR #$pr" }
-
-              git push origin "HEAD:$branch"
-              if ($LASTEXITCODE -ne 0) { throw "Failed to push generated outputs to $branch" }
-
-              ('- PR #{0} (`{1}`): generated outputs committed and pushed.' -f $pr, $branch) | Add-Content $env:GITHUB_STEP_SUMMARY
-              Write-Host "::endgroup::"
-              } catch {
-                  $msg = "PR #$pr ($branch): $($_.Exception.Message)"
-                  $failures.Add($msg)
-                  Write-Host "::error::$msg"
-                  ('- PR #{0}: failed; no force push. {1}' -f $pr, $_.Exception.Message) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-              }
-          }
-          if ($failures.Count -gt 0) {
-              throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
-          }
-
 
   phone:
     name: Version and regenerate ${{ matrix.group }}
@@ -690,7 +391,7 @@ jobs:
                   throw "PR #$pr checkout is not clean before codegen: $($dirtyBefore -join '; ')"
               }
 
-              # Make a source-only commit first. Never modify generated files directly.
+              # Source-only model update and corresponding handwritten aggregation tests.
               $modelLog = @(python $modelScript $target.Type ($target.Preserve.ToString().ToLowerInvariant()))
               if ($LASTEXITCODE -ne 0) { throw "Source model update failed for PR #$pr" }
               $modelLog | Write-Host
@@ -699,7 +400,16 @@ jobs:
               $version = $versionLine.Matches[0].Groups[1].Value
               $type = $target.Type
               $sourceChanged = @(git diff --name-only)
-              $unexpectedSource = @($sourceChanged | Where-Object { $_ -notmatch '^dxaml/xcp/tools/XCPTypesAutoGen/(?:OM|XamlOM|Modules)/.*\.cs
+              $unexpectedSource = @($sourceChanged | Where-Object { $_ -notmatch '^dxaml/xcp/tools/XCPTypesAutoGen/(?:OM|XamlOM|Modules)/.*\.cs$' -and $_ -ne 'dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp' })
+              if ($sourceChanged.Count -lt 3 -or $unexpectedSource.Count -ne 0) { throw "Unexpected source changes: $sourceChanged" }
+              git add -- dxaml/xcp/tools/XCPTypesAutoGen dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp
+              if ($LASTEXITCODE -ne 0) { throw 'Could not stage source-only changes' }
+              git diff --cached --check
+              if ($LASTEXITCODE -ne 0) { throw 'Source diff did not pass whitespace validation' }
+              git commit -m 'Version composable activation in the source model'
+              if ($LASTEXITCODE -ne 0) { throw 'Source commit failed' }
+
+              # runcodegen.cmd is the repository's canonical checked-in-file generator,
               # but its final ERRORLEVEL is not reliable: successful runs can return 1
               # after updatecheckedinfiles.cmd. Capture its log and trust the explicit
               # success/failure banner emitted by runcodegen.cmd instead.
@@ -737,13 +447,33 @@ jobs:
                   throw "PR #$pr codegen changed unexpected files: $($unexpected -join ', ')"
               }
 
-              # Verify that the official generator emitted the new constructor only under
-              # WinUIContract 12, and did not introduce an empty instance interface.
-              $expectedFactory = "I${type}Factory${version}"
+              # Verify the new constructor contract and the generated factory ABI.
+              $expectedFactory = 'I' + $type + 'Factory' + $version
               $factoryPattern = '\b' + [regex]::Escape($expectedFactory) + '\b'
               $classPattern = '(?ms)^\s*unsealed runtimeclass\s+' + [regex]::Escape($type) + '\b.*?^\s{4}\};'
               $idlMatches = @()
-              foreach ($file in $changed | Where-Object { $_ -match '\.idl
+              foreach ($file in $changed | Where-Object { $_ -match '\.idl$' }) {
+                  $idl = Get-Content $file -Raw
+                  $match = [regex]::Match($idl, $classPattern)
+                  if ($match.Success -and $match.Value -match $factoryPattern -and $match.Value -match 'contract\(Microsoft\.UI\.Xaml\.WinUIContract, 12\)') {
+                      $idlMatches += $file
+                      Write-Host $match.Value
+                  }
+              }
+              if ($idlMatches.Count -eq 0) { throw "No version-12 constructor declaration for $expectedFactory" }
+
+              $legacyFactoryPattern = '\bI' + [regex]::Escape($type) + 'Factory\b'
+              $phantomInterfacePattern = '\bI' + [regex]::Escape($type) + $version + '\b'
+              $factoryHeaders = @($changed | Where-Object { $_ -match ('(?:/' + [regex]::Escape($type) + '|/PhoneTypes)\.g\.h$') })
+              if ($factoryHeaders.Count -eq 0) { throw 'Expected generated factory header not found' }
+              foreach ($file in $factoryHeaders) {
+                  $header = Get-Content $file -Raw
+                  if ($header -notmatch $factoryPattern -or $header -match $legacyFactoryPattern -or $header -match $phantomInterfacePattern) {
+                      throw "Unexpected generated factory/instance interfaces for $type in $file"
+                  }
+              }
+
+              Write-Host "Generated changes for PR #${pr}:"
               foreach ($file in $changed) { Write-Host "  $file" }
 
               git add -A -- dxaml/xcp dxaml/phone
@@ -773,331 +503,3 @@ jobs:
           if ($failures.Count -gt 0) {
               throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
           }
- -and $_ -ne 'dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp' })
-              if ($sourceChanged.Count -lt 3 -or $unexpectedSource.Count -ne 0) { throw "Unexpected source changes: $sourceChanged" }
-              git add -- dxaml/xcp/tools/XCPTypesAutoGen dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp
-              if ($LASTEXITCODE -ne 0) { throw 'Could not stage source-only changes' }
-              git diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw 'Source diff did not pass whitespace validation' }
-              git commit -m 'Version composable activation in the source model'
-              if ($LASTEXITCODE -ne 0) { throw 'Source commit failed' }
-
-              # runcodegen.cmd is the repository's canonical checked-in-file generator,
-              # but its final ERRORLEVEL is not reliable: successful runs can return 1
-              # after updatecheckedinfiles.cmd. Capture its log and trust the explicit
-              # success/failure banner emitted by runcodegen.cmd instead.
-              $codegenLog = Join-Path $env:RUNNER_TEMP "runcodegen-$pr.log"
-              cmd /d /s /c "call dxaml\xcp\runcodegen.cmd > `"$codegenLog`" 2>&1"
-              $codegenExitCode = $LASTEXITCODE
-              $codegenOutput = @(Get-Content -Path $codegenLog)
-              $codegenOutput | Write-Host
-              Remove-Item $codegenLog -Force
-
-              $reportedSuccess = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen succeeded')
-              $reportedFailure = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen FAILED')
-              $buildFailed = [bool]($codegenOutput | Select-String -SimpleMatch 'Build FAILED.')
-              if ($reportedFailure -or $buildFailed -or -not $reportedSuccess) {
-                  throw "runcodegen failed for PR #$pr ($branch); exit code $codegenExitCode, success banner=$reportedSuccess, failure banner=$reportedFailure"
-              }
-              if ($codegenExitCode -ne 0) {
-                  Write-Host "runcodegen returned $codegenExitCode after reporting success; continuing with generated-diff validation."
-              }
-
-              $tracked = @(git diff --name-only)
-              $untracked = @(git ls-files --others --exclude-standard)
-              $changed = @($tracked + $untracked | Where-Object { $_ } | Sort-Object -Unique)
-              if ($changed.Count -eq 0) {
-                  Write-Host "PR #$pr already synchronized; no commit needed."
-                  ('- PR #{0}: already synchronized; no commit.' -f $pr) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-                  continue
-              }
-
-              # XamlGen writes core checked-in outputs under dxaml/xcp and Phone
-              # outputs under dxaml/phone. Never let this one-shot bot rewrite source
-              # model inputs or unrelated repository files.
-              $unexpected = @($changed | Where-Object {
-                  ($_ -notmatch '^dxaml/(?:xcp|phone)/') -or
-                  ($_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/)') -or
-                  ($_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/')
-              })
-              if ($unexpected.Count -ne 0) {
-                  throw "PR #$pr codegen changed unexpected files: $($unexpected -join ', ')"
-              }
-
-              Write-Host "Generated changes for PR #${pr}:"
-              foreach ($file in $changed) { Write-Host "  $file" }
-
-              git add -A -- dxaml/xcp dxaml/phone
-              if ($LASTEXITCODE -ne 0) { throw "git add failed for PR #$pr" }
-
-              # Some canonical Phone generated files intentionally contain trailing
-              # whitespace. Match the fork's existing validation convention.
-              git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw "Generated diff failed git diff --check for PR #$pr" }
-
-              git commit -m 'Regenerate XamlOM outputs'
-              if ($LASTEXITCODE -ne 0) { throw "Failed to commit generated outputs for PR #$pr" }
-
-              git push origin "HEAD:$branch"
-              if ($LASTEXITCODE -ne 0) { throw "Failed to push generated outputs to $branch" }
-
-              ('- PR #{0} (`{1}`): generated outputs committed and pushed.' -f $pr, $branch) | Add-Content $env:GITHUB_STEP_SUMMARY
-              Write-Host "::endgroup::"
-              } catch {
-                  $msg = "PR #$pr ($branch): $($_.Exception.Message)"
-                  $failures.Add($msg)
-                  Write-Host "::error::$msg"
-                  ('- PR #{0}: failed; no force push. {1}' -f $pr, $_.Exception.Message) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-              }
-          }
-          if ($failures.Count -gt 0) {
-              throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
-          }
- }) {
-                  $idl = Get-Content $file -Raw
-                  $match = [regex]::Match($idl, $classPattern)
-                  if ($match.Success -and $match.Value -match $factoryPattern -and $match.Value -match 'contract\(Microsoft\.UI\.Xaml\.WinUIContract, 12\)') {
-                      $idlMatches += $file
-                      Write-Host $match.Value
-                  }
-              }
-              if ($idlMatches.Count -eq 0) { throw "No version-12 constructor declaration for $expectedFactory" }
-
-              $legacyFactoryPattern = '\bI' + [regex]::Escape($type) + 'Factory\b'
-              $phantomInterfacePattern = '\bI' + [regex]::Escape($type) + $version + '\b'
-              $factoryHeaders = @($changed | Where-Object { $_ -match ('(?:/' + [regex]::Escape($type) + '|/PhoneTypes)\.g\.h
-              foreach ($file in $changed) { Write-Host "  $file" }
-
-              git add -A -- dxaml/xcp dxaml/phone
-              if ($LASTEXITCODE -ne 0) { throw "git add failed for PR #$pr" }
-
-              # Some canonical Phone generated files intentionally contain trailing
-              # whitespace. Match the fork's existing validation convention.
-              git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw "Generated diff failed git diff --check for PR #$pr" }
-
-              git commit -m 'Regenerate XamlOM outputs'
-              if ($LASTEXITCODE -ne 0) { throw "Failed to commit generated outputs for PR #$pr" }
-
-              git push origin "HEAD:$branch"
-              if ($LASTEXITCODE -ne 0) { throw "Failed to push generated outputs to $branch" }
-
-              ('- PR #{0} (`{1}`): generated outputs committed and pushed.' -f $pr, $branch) | Add-Content $env:GITHUB_STEP_SUMMARY
-              Write-Host "::endgroup::"
-              } catch {
-                  $msg = "PR #$pr ($branch): $($_.Exception.Message)"
-                  $failures.Add($msg)
-                  Write-Host "::error::$msg"
-                  ('- PR #{0}: failed; no force push. {1}' -f $pr, $_.Exception.Message) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-              }
-          }
-          if ($failures.Count -gt 0) {
-              throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
-          }
- -and $_ -ne 'dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp' })
-              if ($sourceChanged.Count -lt 3 -or $unexpectedSource.Count -ne 0) { throw "Unexpected source changes: $sourceChanged" }
-              git add -- dxaml/xcp/tools/XCPTypesAutoGen dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp
-              if ($LASTEXITCODE -ne 0) { throw 'Could not stage source-only changes' }
-              git diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw 'Source diff did not pass whitespace validation' }
-              git commit -m 'Version composable activation in the source model'
-              if ($LASTEXITCODE -ne 0) { throw 'Source commit failed' }
-
-              # runcodegen.cmd is the repository's canonical checked-in-file generator,
-              # but its final ERRORLEVEL is not reliable: successful runs can return 1
-              # after updatecheckedinfiles.cmd. Capture its log and trust the explicit
-              # success/failure banner emitted by runcodegen.cmd instead.
-              $codegenLog = Join-Path $env:RUNNER_TEMP "runcodegen-$pr.log"
-              cmd /d /s /c "call dxaml\xcp\runcodegen.cmd > `"$codegenLog`" 2>&1"
-              $codegenExitCode = $LASTEXITCODE
-              $codegenOutput = @(Get-Content -Path $codegenLog)
-              $codegenOutput | Write-Host
-              Remove-Item $codegenLog -Force
-
-              $reportedSuccess = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen succeeded')
-              $reportedFailure = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen FAILED')
-              $buildFailed = [bool]($codegenOutput | Select-String -SimpleMatch 'Build FAILED.')
-              if ($reportedFailure -or $buildFailed -or -not $reportedSuccess) {
-                  throw "runcodegen failed for PR #$pr ($branch); exit code $codegenExitCode, success banner=$reportedSuccess, failure banner=$reportedFailure"
-              }
-              if ($codegenExitCode -ne 0) {
-                  Write-Host "runcodegen returned $codegenExitCode after reporting success; continuing with generated-diff validation."
-              }
-
-              $tracked = @(git diff --name-only)
-              $untracked = @(git ls-files --others --exclude-standard)
-              $changed = @($tracked + $untracked | Where-Object { $_ } | Sort-Object -Unique)
-              if ($changed.Count -eq 0) {
-                  Write-Host "PR #$pr already synchronized; no commit needed."
-                  ('- PR #{0}: already synchronized; no commit.' -f $pr) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-                  continue
-              }
-
-              # XamlGen writes core checked-in outputs under dxaml/xcp and Phone
-              # outputs under dxaml/phone. Never let this one-shot bot rewrite source
-              # model inputs or unrelated repository files.
-              $unexpected = @($changed | Where-Object {
-                  ($_ -notmatch '^dxaml/(?:xcp|phone)/') -or
-                  ($_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/)') -or
-                  ($_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/')
-              })
-              if ($unexpected.Count -ne 0) {
-                  throw "PR #$pr codegen changed unexpected files: $($unexpected -join ', ')"
-              }
-
-              Write-Host "Generated changes for PR #${pr}:"
-              foreach ($file in $changed) { Write-Host "  $file" }
-
-              git add -A -- dxaml/xcp dxaml/phone
-              if ($LASTEXITCODE -ne 0) { throw "git add failed for PR #$pr" }
-
-              # Some canonical Phone generated files intentionally contain trailing
-              # whitespace. Match the fork's existing validation convention.
-              git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw "Generated diff failed git diff --check for PR #$pr" }
-
-              git commit -m 'Regenerate XamlOM outputs'
-              if ($LASTEXITCODE -ne 0) { throw "Failed to commit generated outputs for PR #$pr" }
-
-              git push origin "HEAD:$branch"
-              if ($LASTEXITCODE -ne 0) { throw "Failed to push generated outputs to $branch" }
-
-              ('- PR #{0} (`{1}`): generated outputs committed and pushed.' -f $pr, $branch) | Add-Content $env:GITHUB_STEP_SUMMARY
-              Write-Host "::endgroup::"
-              } catch {
-                  $msg = "PR #$pr ($branch): $($_.Exception.Message)"
-                  $failures.Add($msg)
-                  Write-Host "::error::$msg"
-                  ('- PR #{0}: failed; no force push. {1}' -f $pr, $_.Exception.Message) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-              }
-          }
-          if ($failures.Count -gt 0) {
-              throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
-          }
-) })
-              if ($factoryHeaders.Count -eq 0) { throw 'Expected generated factory header not found' }
-              foreach ($file in $factoryHeaders) {
-                  $header = Get-Content $file -Raw
-                  if ($header -notmatch $factoryPattern -or $header -match $legacyFactoryPattern -or $header -match $phantomInterfacePattern) {
-                      throw "Unexpected generated factory/instance interfaces for $type in $file"
-                  }
-              }
-
-              Write-Host "Generated changes for PR #${pr}:"
-              foreach ($file in $changed) { Write-Host "  $file" }
-
-              git add -A -- dxaml/xcp dxaml/phone
-              if ($LASTEXITCODE -ne 0) { throw "git add failed for PR #$pr" }
-
-              # Some canonical Phone generated files intentionally contain trailing
-              # whitespace. Match the fork's existing validation convention.
-              git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw "Generated diff failed git diff --check for PR #$pr" }
-
-              git commit -m 'Regenerate XamlOM outputs'
-              if ($LASTEXITCODE -ne 0) { throw "Failed to commit generated outputs for PR #$pr" }
-
-              git push origin "HEAD:$branch"
-              if ($LASTEXITCODE -ne 0) { throw "Failed to push generated outputs to $branch" }
-
-              ('- PR #{0} (`{1}`): generated outputs committed and pushed.' -f $pr, $branch) | Add-Content $env:GITHUB_STEP_SUMMARY
-              Write-Host "::endgroup::"
-              } catch {
-                  $msg = "PR #$pr ($branch): $($_.Exception.Message)"
-                  $failures.Add($msg)
-                  Write-Host "::error::$msg"
-                  ('- PR #{0}: failed; no force push. {1}' -f $pr, $_.Exception.Message) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-              }
-          }
-          if ($failures.Count -gt 0) {
-              throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
-          }
- -and $_ -ne 'dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp' })
-              if ($sourceChanged.Count -lt 3 -or $unexpectedSource.Count -ne 0) { throw "Unexpected source changes: $sourceChanged" }
-              git add -- dxaml/xcp/tools/XCPTypesAutoGen dxaml/test/native/external/controls/general/GeneralIntegrationTests.cpp
-              if ($LASTEXITCODE -ne 0) { throw 'Could not stage source-only changes' }
-              git diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw 'Source diff did not pass whitespace validation' }
-              git commit -m 'Version composable activation in the source model'
-              if ($LASTEXITCODE -ne 0) { throw 'Source commit failed' }
-
-              # runcodegen.cmd is the repository's canonical checked-in-file generator,
-              # but its final ERRORLEVEL is not reliable: successful runs can return 1
-              # after updatecheckedinfiles.cmd. Capture its log and trust the explicit
-              # success/failure banner emitted by runcodegen.cmd instead.
-              $codegenLog = Join-Path $env:RUNNER_TEMP "runcodegen-$pr.log"
-              cmd /d /s /c "call dxaml\xcp\runcodegen.cmd > `"$codegenLog`" 2>&1"
-              $codegenExitCode = $LASTEXITCODE
-              $codegenOutput = @(Get-Content -Path $codegenLog)
-              $codegenOutput | Write-Host
-              Remove-Item $codegenLog -Force
-
-              $reportedSuccess = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen succeeded')
-              $reportedFailure = [bool]($codegenOutput | Select-String -SimpleMatch 'Code-gen FAILED')
-              $buildFailed = [bool]($codegenOutput | Select-String -SimpleMatch 'Build FAILED.')
-              if ($reportedFailure -or $buildFailed -or -not $reportedSuccess) {
-                  throw "runcodegen failed for PR #$pr ($branch); exit code $codegenExitCode, success banner=$reportedSuccess, failure banner=$reportedFailure"
-              }
-              if ($codegenExitCode -ne 0) {
-                  Write-Host "runcodegen returned $codegenExitCode after reporting success; continuing with generated-diff validation."
-              }
-
-              $tracked = @(git diff --name-only)
-              $untracked = @(git ls-files --others --exclude-standard)
-              $changed = @($tracked + $untracked | Where-Object { $_ } | Sort-Object -Unique)
-              if ($changed.Count -eq 0) {
-                  Write-Host "PR #$pr already synchronized; no commit needed."
-                  ('- PR #{0}: already synchronized; no commit.' -f $pr) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-                  continue
-              }
-
-              # XamlGen writes core checked-in outputs under dxaml/xcp and Phone
-              # outputs under dxaml/phone. Never let this one-shot bot rewrite source
-              # model inputs or unrelated repository files.
-              $unexpected = @($changed | Where-Object {
-                  ($_ -notmatch '^dxaml/(?:xcp|phone)/') -or
-                  ($_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/)') -or
-                  ($_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/')
-              })
-              if ($unexpected.Count -ne 0) {
-                  throw "PR #$pr codegen changed unexpected files: $($unexpected -join ', ')"
-              }
-
-              Write-Host "Generated changes for PR #${pr}:"
-              foreach ($file in $changed) { Write-Host "  $file" }
-
-              git add -A -- dxaml/xcp dxaml/phone
-              if ($LASTEXITCODE -ne 0) { throw "git add failed for PR #$pr" }
-
-              # Some canonical Phone generated files intentionally contain trailing
-              # whitespace. Match the fork's existing validation convention.
-              git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
-              if ($LASTEXITCODE -ne 0) { throw "Generated diff failed git diff --check for PR #$pr" }
-
-              git commit -m 'Regenerate XamlOM outputs'
-              if ($LASTEXITCODE -ne 0) { throw "Failed to commit generated outputs for PR #$pr" }
-
-              git push origin "HEAD:$branch"
-              if ($LASTEXITCODE -ne 0) { throw "Failed to push generated outputs to $branch" }
-
-              ('- PR #{0} (`{1}`): generated outputs committed and pushed.' -f $pr, $branch) | Add-Content $env:GITHUB_STEP_SUMMARY
-              Write-Host "::endgroup::"
-              } catch {
-                  $msg = "PR #$pr ($branch): $($_.Exception.Message)"
-                  $failures.Add($msg)
-                  Write-Host "::error::$msg"
-                  ('- PR #{0}: failed; no force push. {1}' -f $pr, $_.Exception.Message) | Add-Content $env:GITHUB_STEP_SUMMARY
-                  Write-Host "::endgroup::"
-              }
-          }
-          if ($failures.Count -gt 0) {
-              throw "$($failures.Count) of $($targets.Count) branches failed: $($failures -join ' | ')"
-          }
-
