@@ -1,0 +1,72 @@
+name: Run official derivation regression tests on validated builds
+
+on:
+  push:
+    branches:
+      - automation/one-shot-review-runtime-tests-20261226
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    name: Official derivation tests for PR #${{ matrix.pr }}
+    runs-on: windows-2025
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - pr: 12001
+            sha: '3d71abace72b228ee1d6089e25e6f780a4d75b95'
+            filter: '*ViewboxDerivationTests*'
+          - pr: 12282
+            sha: 'ec943c190c4e9f271e8bf157713cf61703d1089c'
+            filter: '*LoopingSelectorPanelDerivationTests*'
+          - pr: 12026
+            sha: '74ab432b795f12f160d2d029fddea2f84116df48'
+            filter: '*ItemCollectionTransitionProgressDerivationTests*'
+
+    steps:
+      - name: Checkout verified generated revision
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.sha }}
+          show-progress: false
+
+      - name: Build the product and repository test suite
+        shell: cmd
+        run: |
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          call Build.cmd prodtest /restore /q
+          if errorlevel 1 exit /b 1
+
+      - name: Prepare the official test payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./test/CreateTestPayload.ps1 -Platform x64 -Configuration chk -SkipSymbols -SkipWinUIGallery
+          if (-not (Test-Path 'TestPayload/x64chk/runtests.cmd')) { throw 'Official test payload is incomplete' }
+
+      - name: Prepare the Windows test machine and run the derivation test
+        timeout-minutes: 40
+        shell: cmd
+        working-directory: TestPayload/x64chk
+        run: |
+          call testmachine-prerun.cmd
+          if errorlevel 1 exit /b 1
+          call runtests.cmd "${{ matrix.filter }}"
+          if errorlevel 1 exit /b 1
+
+      - name: Upload available test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: derivation-test-logs-${{ matrix.pr }}
+          if-no-files-found: ignore
+          path: |
+            TestPayload/x64chk/**/TestResults*
+            TestPayload/x64chk/**/*.log
+            TestPayload/x64chk/**/*.wtl
