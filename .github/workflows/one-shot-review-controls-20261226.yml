@@ -20,11 +20,11 @@ jobs:
           - pr: 12026
             branch: 'patch/item-collection-transition-progress-unsealed'
             factory: ''
-            expected: '15d7c0294d2a85fe882242018cdef9c272170633'
+            expected: '280523d29ec0c8eb18b9571cd1fade77f6c24067'
           - pr: 12027
             branch: 'patch/item-collection-transition-unsealed'
             factory: ''
-            expected: '5183df88121b394348c4fe4cc7138f455f465121'
+            expected: '47a725d77f5edcf2907a251be4d0374538c634f6'
 
     steps:
       - name: Checkout PR branch
