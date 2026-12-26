@@ -1,0 +1,33 @@
+name: Inspect shipped WinMD activation ABI and verifier availability
+
+on:
+  push:
+    branches:
+      - automation/one-shot-winmd-compat-probe-20261226
+
+permissions:
+  contents: read
+
+jobs:
+  metadata:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download published WinUI NuGet metadata
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          nuget install Microsoft.WindowsAppSDK.WinUI -Source https://api.nuget.org/v3/index.json -OutputDirectory "$env:RUNNER_TEMP/published" -ExcludeVersion -NonInteractive -DirectDownload
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download published WinUI' }
+          dotnet new console --output "$env:RUNNER_TEMP/WinMDActivationProbe"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot initialize read-only WinMD reader' }
+          Copy-Item .github/scripts/WinMDActivationProbe.cs "$env:RUNNER_TEMP/WinMDActivationProbe/Program.cs" -Force
+          dotnet run --project "$env:RUNNER_TEMP/WinMDActivationProbe" -- "$env:RUNNER_TEMP/published/Microsoft.WindowsAppSDK.WinUI/metadata"
+          if ($LASTEXITCODE -ne 0) { throw 'WinMD inspection failed' }
+      - name: Check whether the official WinMD compatibility verifier can be restored in the fork
+        shell: pwsh
+        run: |
+          nuget install WinMDVersionVerifyLcr -OutputDirectory "$env:RUNNER_TEMP/verifier" -NonInteractive
+          if ($LASTEXITCODE -ne 0) { throw 'Official verifier was not available via the repository configured package sources' }
+          Get-ChildItem "$env:RUNNER_TEMP/verifier" -Filter WinMDVersionVerifyLcr.exe -Recurse
