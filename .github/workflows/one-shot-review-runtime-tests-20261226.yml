@@ -18,15 +18,9 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - pr: 12001
-            sha: '3d71abace72b228ee1d6089e25e6f780a4d75b95'
-            filter: '*ViewboxDerivationTests*'
-          - pr: 12282
-            sha: 'ec943c190c4e9f271e8bf157713cf61703d1089c'
-            filter: '*LoopingSelectorPanelDerivationTests*'
           - pr: 12026
             sha: '74ab432b795f12f160d2d029fddea2f84116df48'
-            filter: '*ItemCollectionTransitionProgressDerivationTests*'
+            filter: '*ItemCollectionTransitionProviderTests*VerifyTransitionLifecycleWithoutAnimation*'
 
     steps:
       - name: Checkout verified generated revision
