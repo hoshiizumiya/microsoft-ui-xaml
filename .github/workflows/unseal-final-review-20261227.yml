@@ -1,0 +1,176 @@
+name: Finish unseal review follow-ups
+on:
+  push:
+    branches:
+      - 'automation/unseal-final-review-20261227'
+    paths:
+      - '.github/workflows/unseal-final-review-20261227.yml'
+permissions:
+  contents: write
+jobs:
+  review:
+    name: "PR #${{ matrix.pr }} - ${{ matrix.type }}"
+    runs-on: windows-2025
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        include: [{"pr":12029,"branch":"patch/item-container-generator-unsealed","expected":"a667be0774d9622cfe65678ea759a4737eda1e69","type":"ItemContainerGenerator"},{"pr":12025,"branch":"patch/ui-element-collection-unsealed","expected":"2b81722174820c8e00178d96bad237034e4fc821","type":"UIElementCollection"},{"pr":12028,"branch":"patch/item-collection-unsealed","expected":"cdd22a3ee6be5e2b1af208001ba76f6064ec5339","type":"ItemCollection"},{"pr":12034,"branch":"patch/scroll-viewer-view-unsealed","expected":"0ce15030f63636341aef2c436c00ed17c8224db0","type":"ScrollViewerView"},{"pr":12037,"branch":"patch/row-definition-collection-unsealed","expected":"ee5573f0306a1499f312fd5be2d339afb22c3780","type":"RowDefinitionCollection"},{"pr":12276,"branch":"patch/column-definition-collection-unsealed","expected":"5ccbc45562fc914572e8fe5350a2eca087dcb2e3","type":"ColumnDefinitionCollection"},{"pr":12277,"branch":"patch/hub-section-collection-unsealed","expected":"f73f1538811f1247d7e8b0ed318e09df4512091f","type":"HubSectionCollection"}]
+    env:
+      PR: ${{ matrix.pr }}
+      TYPE: ${{ matrix.type }}
+      BRANCH: ${{ matrix.branch }}
+      EXPECTED: ${{ matrix.expected }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.expected }}
+          fetch-depth: 0
+      - name: Synchronize upstream and apply source changes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch origin "+refs/heads/$env:BRANCH`:refs/remotes/origin/$env:BRANCH"
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse "origin/$env:BRANCH").Trim() -ne $env:EXPECTED) { throw 'PR head changed; refusing to overwrite.' }
+          git fetch https://github.com/microsoft/microsoft-ui-xaml.git main
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch upstream main' }
+          $upstream = (git rev-parse FETCH_HEAD).Trim()
+          Write-Host "Base: $upstream"
+          $allow = 'dxaml/test/managed/framework/apiSurface/ApiSurfaceAllowList.cs'
+          git cat-file -e "${upstream}:$allow"
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream allowlist not found' }
+          git merge --no-edit --no-ff $upstream
+          if ($LASTEXITCODE -ne 0) {
+            $conflicts = @(git diff --name-only --diff-filter=U)
+            if ($conflicts.Count -eq 0) { throw 'Merge failed without conflicts' }
+            $invalid = @($conflicts | Where-Object { $_ -notmatch '^dxaml/(?:xcp|phone)/' -or $_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/' -or $_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/)' })
+            if ($invalid.Count -gt 0) { git merge --abort; throw "Manual source merge required: $($invalid -join ', ')" }
+            foreach ($file in $conflicts) {
+              git checkout --theirs -- $file
+              if ($LASTEXITCODE -ne 0) { git merge --abort; throw "Cannot restore upstream generated file $file" }
+              git add -- $file
+              if ($LASTEXITCODE -ne 0) { throw "Cannot stage $file" }
+            }
+            git commit --no-edit
+            if ($LASTEXITCODE -ne 0) { throw 'Merge commit failed' }
+          }
+          git submodule sync --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'Submodule sync failed' }
+          git submodule update --init --recursive --checkout --force
+          if ($LASTEXITCODE -ne 0) { throw 'Submodule update failed' }
+          $utf8 = [Text.UTF8Encoding]::new($false)
+          if ($env:PR -eq '12029') {
+            # An ownerless generator cannot generate or recycle containers. Preserve
+            # the existing framework-only class/constructor and remove the invalid test.
+            $model = 'dxaml/xcp/tools/XCPTypesAutoGen/XamlOM/Model/Microsoft.UI.Xaml.Controls.cs'
+            $content = [IO.File]::ReadAllText((Resolve-Path $model))
+            if ([regex]::Matches($content, '\bpublic class ItemContainerGenerator\b').Count -ne 1 -or [regex]::Matches($content, '\bpublic ItemContainerGenerator\(\) \{ \}').Count -ne 1) { throw 'Unexpected generator model; review manually' }
+            $content = $content.Replace('public class ItemContainerGenerator', 'public sealed class ItemContainerGenerator').Replace('public ItemContainerGenerator() { }', 'internal ItemContainerGenerator() { }')
+            [IO.File]::WriteAllText((Resolve-Path $model), $content, $utf8)
+            git rm -- dxaml/test/managed/controls/sample/ItemContainerGeneratorDerivationTests.cs
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot remove invalid direct-activation test' }
+            git add -- $model
+            git commit -m 'Keep ItemContainerGenerator construction internal'
+          } else {
+            $p = (Resolve-Path $allow).Path
+            $content = [IO.File]::ReadAllText($p)
+            $line = '(?m)^\s*"Microsoft\.UI\.Xaml\.Controls\.' + [regex]::Escape($env:TYPE) + '",\r?\n'
+            if ([regex]::Matches($content, $line).Count -ne 1) { throw "Unexpected allowlist entry count for $env:TYPE" }
+            $content = [regex]::Replace($content, $line, '')
+            [IO.File]::WriteAllText($p, $content, $utf8)
+            git add -- $allow
+            git commit -m "Remove registered $env:TYPE from the unregistered-class allowlist"
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Source commit failed' }
+          git diff HEAD^ HEAD --check
+          if ($LASTEXITCODE -ne 0) { throw 'Source diff whitespace validation failed' }
+          git show --stat --oneline HEAD
+      - name: Regenerate with canonical XamlOM script
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $envFile = Join-Path $env:RUNNER_TEMP 'winui-initialized-env.txt'
+          $initScript = Join-Path $env:RUNNER_TEMP 'initialize-winui.cmd'
+          @"
+          @echo off
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          set > "$envFile"
+          "@ | Set-Content -Path $initScript -Encoding ascii
+          cmd /d /s /c "call `"$initScript`""
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $envFile)) { throw 'init.cmd failed' }
+          foreach ($line in [IO.File]::ReadLines($envFile)) {
+            if (-not $line.StartsWith('=') -and $line -match '^([^=]+)=(.*)$') {
+              [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+            }
+          }
+          Remove-Item $envFile, $initScript -Force
+          if (-not $env:RepoRoot -or -not $env:BuildOutputRoot) { throw 'Missing initialized build variables' }
+          $dirty = @(git status --porcelain -uall)
+          if ($dirty.Count -gt 0) { throw "Unexpected init changes: $($dirty -join '; ')" }
+          $log = Join-Path $env:RUNNER_TEMP 'runcodegen.log'
+          cmd /d /s /c "call dxaml\xcp\runcodegen.cmd > `"$log`" 2>&1"
+          $codegenExitCode = $LASTEXITCODE
+          $out = @(Get-Content $log)
+          $out | Write-Host
+          if (-not ($out | Select-String -SimpleMatch 'Code-gen succeeded') -or ($out | Select-String -SimpleMatch 'Code-gen FAILED') -or ($out | Select-String -SimpleMatch 'Build FAILED.')) { throw "Canonical codegen failed ($codegenExitCode)" }
+          $changed = @( @(git diff --name-only) + @(git ls-files --others --exclude-standard) | Where-Object { $_ } | Sort-Object -Unique)
+          $unexpected = @($changed | Where-Object { $_ -notmatch '^dxaml/(?:xcp|phone)/' -or $_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/' -or $_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/)' })
+          if ($unexpected.Count -gt 0) { throw "Unexpected generator paths: $($unexpected -join ', ')" }
+          $type = $env:TYPE
+          $idls = @(Get-ChildItem dxaml/xcp/dxaml/idl/winrt -Recurse -Filter *.idl)
+          $blocks = @()
+          $pattern = '(?ms)^\s*(?:unsealed\s+)?runtimeclass\s+' + [regex]::Escape($type) + '\b.*?^\s{4}\};'
+          foreach ($file in $idls) {
+            $m = [regex]::Match([IO.File]::ReadAllText($file.FullName), $pattern)
+            if ($m.Success) { $blocks += $m.Value }
+          }
+          if ($blocks.Count -ne 1) { throw "Expected exactly one runtimeclass declaration for $type; got $($blocks.Count)" }
+          Write-Host $blocks[0]
+          if ($env:PR -eq '12029') {
+            if ($blocks[0] -match 'unsealed\s+runtimeclass|\bIItemContainerGeneratorFactory\b|\bItemContainerGenerator\s*\(') { throw 'Unsafe ItemContainerGenerator constructor still present' }
+            $header = Get-Content 'dxaml/xcp/dxaml/lib/winrtgeneratedclasses/ItemContainerGenerator.g.h' -Raw
+            if ($header -match 'AggregableActivationFactory<DirectUI::ItemContainerGenerator>|IItemContainerGeneratorFactory') { throw 'Unexpected public activation factory remains' }
+          } else {
+            if ($blocks[0] -notmatch 'unsealed\s+runtimeclass' -or $blocks[0] -notmatch 'contract\(Microsoft\.UI\.Xaml\.WinUIContract, 12\)' -or $blocks[0] -notmatch ('I' + [regex]::Escape($type) + 'Factory[2-9][0-9]*')) { throw "Expected separately versioned composable activation for $type" }
+          }
+          if ($changed.Count -gt 0) {
+            $changed | Write-Host
+            git add -A -- dxaml/xcp dxaml/phone
+            git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
+            if ($LASTEXITCODE -ne 0) { throw 'Generated diff failed validation' }
+            git commit -m 'Regenerate XamlOM outputs'
+            if ($LASTEXITCODE -ne 0) { throw 'Generated commit failed' }
+          } else {
+            Write-Host 'Canonical generation produced no new tracked changes.'
+          }
+          if (@(git status --porcelain -uall).Count -ne 0) { throw 'Checkout not clean after generation' }
+          git fetch origin "+refs/heads/$env:BRANCH`:refs/remotes/origin/$env:BRANCH"
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse "origin/$env:BRANCH").Trim() -ne $env:EXPECTED) { throw 'PR head moved before push; no overwrite.' }
+          git push origin "HEAD:$env:BRANCH"
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to push review correction' }
+          $head = (git rev-parse HEAD).Trim()
+          "PR #$env:PR synced, source correction committed and canonical regeneration verified: $head" | Add-Content $env:GITHUB_STEP_SUMMARY
+          Write-Host "PUSHED $env:PR $head"
+      - name: Build product only (no internal integration tests)
+        if: matrix.pr != 12029
+        shell: cmd
+        run: |
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          call Build.cmd product /nomock /restore /q
+      - name: Check actual generated WinRT class registration
+        if: matrix.pr != 12029
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fullName = 'Microsoft.UI.Xaml.Controls.' + $env:TYPE
+          $files = @(Get-ChildItem -Path BuildOutput,Artifacts -Filter LiftedWinRTClassRegistrations.xml -Recurse -ErrorAction SilentlyContinue)
+          if ($files.Count -eq 0) { throw 'No generated class registration XML was found' }
+          $found = @($files | Where-Object { (Get-Content $_.FullName -Raw) -match ('(?<![\w.])' + [regex]::Escape($fullName) + '(?![\w.])') })
+          if ($found.Count -eq 0) { throw "New composable class $fullName not registered by product build" }
+          Write-Host "Verified registered class: $fullName"
+          "Product build and generated manifest registration checked for $fullName" | Add-Content $env:GITHUB_STEP_SUMMARY
