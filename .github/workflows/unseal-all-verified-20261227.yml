@@ -1,0 +1,478 @@
+name: Verify all derivation PRs against current main
+on:
+  push:
+    branches:
+      - automation/unseal-all-verified-20261227
+    paths:
+      - .github/workflows/unseal-all-verified-20261227.yml
+permissions:
+  contents: write
+  actions: read
+env:
+  UPSTREAM: bfb1ed6c4835fd76abc1bf667641f0ff4a18347d
+  TEST_PACKAGE_VERSION: 1.0.126-winui3-registrationtest
+jobs:
+  review:
+    name: "PR #${{ matrix.pr }} - ${{ matrix.type }}"
+    runs-on: windows-2025
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include: [{"pr":11948,"branch":"patch/autosuggestbox-unsealed","expected":"30138045efef82f2c646589caae72c1ac642a48a","type":"Microsoft.UI.Xaml.Controls.AutoSuggestBox","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":11990,"branch":"patch/toggleswitch-unsealed","expected":"f6dd64a7c645d8f508efc32fb14f766fd1fed6ac","type":"Microsoft.UI.Xaml.Controls.ToggleSwitch","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":11992,"branch":"patch/text-block-unsealed","expected":"9a482745c40f4c6348978c483236ceaac739917a","type":"Microsoft.UI.Xaml.Controls.TextBlock","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":11993,"branch":"patch/password-box-unsealed","expected":"941d519d0178213b8ab4dd54cbaaad2d058325c8","type":"Microsoft.UI.Xaml.Controls.PasswordBox","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":11994,"branch":"patch/rich-text-block-overflow-unsealed","expected":"cbbcc978291c0e6a34d4557732bd73ecc9b6b22d","type":"Microsoft.UI.Xaml.Controls.RichTextBlockOverflow","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":11995,"branch":"patch/scroll-content-presenter-unsealed","expected":"1f2873493e646c854da5520feb09aa526cffe822","type":"Microsoft.UI.Xaml.Controls.ScrollContentPresenter","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":11996,"branch":"patch/scroll-viewer-unsealed","expected":"065b9c99d84c7bdbb13d208d24db68464ecb851e","type":"Microsoft.UI.Xaml.Controls.ScrollViewer","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":11997,"branch":"patch/semantic-zoom-unsealed","expected":"3d983b86d99f35d5ff07d42927e0ca7ae9e11e55","type":"Microsoft.UI.Xaml.Controls.SemanticZoom","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":11998,"branch":"patch/items-stack-panel-unsealed","expected":"67a5a71ad96bf8d16b4ab320f4b3a4c8b704cc3f","type":"Microsoft.UI.Xaml.Controls.ItemsStackPanel","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":11999,"branch":"patch/rich-text-block-unsealed","expected":"37e419247a1b6724a28154a1fd197c18ff78e678","type":"Microsoft.UI.Xaml.Controls.RichTextBlock","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12000,"branch":"patch/items-presenter-unsealed","expected":"e98d14b3fe97674b030af25f74193313c6799148","type":"Microsoft.UI.Xaml.Controls.ItemsPresenter","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12001,"branch":"patch/viewbox-unsealed","expected":"2d39257fa8bece9adc96cd989a9e6dadf68c39d4","type":"Microsoft.UI.Xaml.Controls.Viewbox","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12002,"branch":"patch/wrap-grid-unsealed","expected":"45f32123eb983bf5143ccf5ba48d26f7c4e0dc11","type":"Microsoft.UI.Xaml.Controls.WrapGrid","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12003,"branch":"patch/virtualizing-stack-panel-unsealed","expected":"d9157ffbdeeff41142a1ec41a395dc0e9b86a189","type":"Microsoft.UI.Xaml.Controls.VirtualizingStackPanel","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12004,"branch":"patch/image-unsealed","expected":"d5e3c5adfed9802c6c0d25e3ab868f1b7fc7a9f7","type":"Microsoft.UI.Xaml.Controls.Image","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12005,"branch":"patch/variable-sized-wrap-grid-unsealed","expected":"58dca1b470c7a85856018d4c044ab920440ebefb","type":"Microsoft.UI.Xaml.Controls.VariableSizedWrapGrid","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12006,"branch":"patch/border-unsealed","expected":"a96742d835c29b0bb1f874334cf0eaf0fe2a087d","type":"Microsoft.UI.Xaml.Controls.Border","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12007,"branch":"patch/menu-flyout-sub-item-unsealed","expected":"a38a1c6316c8947152a9d5fea82d1d9df88783a6","type":"Microsoft.UI.Xaml.Controls.MenuFlyoutSubItem","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12008,"branch":"patch/symbol-icon-unsealed","expected":"d36272ebdfc56015b6bae44efc683f29618bb99d","type":"Microsoft.UI.Xaml.Controls.SymbolIcon","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12009,"branch":"patch/date-picker-flyout-unsealed","expected":"9147055d70f9319a7c35998e3c9b1f6073128920","type":"Microsoft.UI.Xaml.Controls.DatePickerFlyout","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12010,"branch":"patch/time-picker-flyout-unsealed","expected":"520e258cedb5adad72210828848f9dd68417956b","type":"Microsoft.UI.Xaml.Controls.TimePickerFlyout","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12011,"branch":"patch/list-picker-flyout-unsealed","expected":"8f90fe983a986ad4d03c6f46ffbd6c8da0dff767","type":"Microsoft.UI.Xaml.Controls.ListPickerFlyout","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12012,"branch":"patch/picker-flyout-unsealed","expected":"67bdf62c76ad004cf640f604f2a361e547df24c4","type":"Microsoft.UI.Xaml.Controls.PickerFlyout","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12013,"branch":"patch/date-picker-flyout-presenter-unsealed","expected":"5bc342cf10dd220ab55a55af75b4f09ba9926048","type":"Microsoft.UI.Xaml.Controls.DatePickerFlyoutPresenter","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12014,"branch":"patch/time-picker-flyout-presenter-unsealed","expected":"beacd29ce8a5710328d6ca4cbbee2cdfc54122bd","type":"Microsoft.UI.Xaml.Controls.TimePickerFlyoutPresenter","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12015,"branch":"patch/list-picker-flyout-presenter-unsealed","expected":"16dcdbb1b1f1e55691477805b34e9652311895b0","type":"Microsoft.UI.Xaml.Controls.ListPickerFlyoutPresenter","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12023,"branch":"patch/xaml-controls-resources-unsealed","expected":"5871fa365313b75c63bcb7ab023a6ec3a9d24be5","type":"Microsoft.UI.Xaml.Controls.XamlControlsResources","dll":"Microsoft.UI.Xaml.Controls.dll","kind":"controls","t4":false},{"pr":12024,"branch":"patch/semantic-zoom-location-unsealed","expected":"22397d12ae401f615f29f63a4457d24f6705bc81","type":"Microsoft.UI.Xaml.Controls.SemanticZoomLocation","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12025,"branch":"patch/ui-element-collection-unsealed","expected":"b3cf643711052e200f33d9025c67f0e68bc4ae66","type":"Microsoft.UI.Xaml.Controls.UIElementCollection","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12026,"branch":"patch/item-collection-transition-progress-unsealed","expected":"74ab432b795f12f160d2d029fddea2f84116df48","type":"Microsoft.UI.Xaml.Controls.ItemCollectionTransitionProgress","dll":"Microsoft.UI.Xaml.Controls.dll","kind":"controls","t4":false},{"pr":12027,"branch":"patch/item-collection-transition-unsealed","expected":"7cd9f4405cb4bafe76f51073f18bef9388cf89af","type":"Microsoft.UI.Xaml.Controls.ItemCollectionTransition","dll":"Microsoft.UI.Xaml.Controls.dll","kind":"controls","t4":false},{"pr":12028,"branch":"patch/item-collection-unsealed","expected":"f40dcbc7a5dcc02c32df1a30541fa875eabc5d95","type":"Microsoft.UI.Xaml.Controls.ItemCollection","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12029,"branch":"patch/item-container-generator-unsealed","expected":"140976573e6ff8b8b721df6883e3464b572cfbb5","type":"","dll":"","kind":"withdrawn","t4":false},{"pr":12030,"branch":"patch/items-panel-template-unsealed","expected":"ce286abdcad17593b118269049c0ba8c5ba50814","type":"Microsoft.UI.Xaml.Controls.ItemsPanelTemplate","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12031,"branch":"patch/items-repeater-scroll-host-unsealed","expected":"44520f49163f2b56bde15d5644562276c04c4b93","type":"Microsoft.UI.Xaml.Controls.ItemsRepeaterScrollHost","dll":"Microsoft.UI.Xaml.Controls.dll","kind":"controls","t4":false},{"pr":12032,"branch":"patch/line-unsealed","expected":"df1a929372eea439c58e475443749167cacedf1c","type":"Microsoft.UI.Xaml.Shapes.Line","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12033,"branch":"patch/selector-unsealed","expected":"61093635f6df6c6940bb7ec7a24f7d9aad680135","type":"Microsoft.UI.Xaml.Controls.Primitives.Selector","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12034,"branch":"patch/scroll-viewer-view-unsealed","expected":"b32a0d5c498274a0f415df57b458227293a085d3","type":"Microsoft.UI.Xaml.Controls.ScrollViewerView","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12035,"branch":"patch/scroll-bar-unsealed","expected":"00fe987da925f6d29154d90c9c6d8c824adb8bc1","type":"Microsoft.UI.Xaml.Controls.Primitives.ScrollBar","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12036,"branch":"patch/row-definition-unsealed","expected":"ab8270d14695a64461edf3c84844b26584fc07f9","type":"Microsoft.UI.Xaml.Controls.RowDefinition","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12037,"branch":"patch/row-definition-collection-unsealed","expected":"b12c0788524a7af2aaedbeee311a7b0b1f5976fe","type":"Microsoft.UI.Xaml.Controls.RowDefinitionCollection","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12038,"branch":"patch/repeat-button-unsealed","expected":"6f21d8585d243483f4a74fecd2c2fdb4263a8c77","type":"Microsoft.UI.Xaml.Controls.Primitives.RepeatButton","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12039,"branch":"patch/rectangle-unsealed","expected":"d1c4ede9b2c75bab9cb0df01eed41382f45a94ca","type":"Microsoft.UI.Xaml.Shapes.Rectangle","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12040,"branch":"patch/popup-unsealed","expected":"db9171650f0993c7f3c7c906115d92af0a52e9d4","type":"Microsoft.UI.Xaml.Controls.Primitives.Popup","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12041,"branch":"patch/polyline-unsealed","expected":"67462efa4bda59af304a7f65ef86d351acd1059f","type":"Microsoft.UI.Xaml.Shapes.Polyline","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12042,"branch":"patch/polygon-unsealed","expected":"970bcfc10f06ccff15c3ff2eb28f22722dfaf1ce","type":"Microsoft.UI.Xaml.Shapes.Polygon","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12043,"branch":"patch/pivot-panel-unsealed","expected":"4d00a20897b9005f472724611f16832238dae451","type":"Microsoft.UI.Xaml.Controls.Primitives.PivotPanel","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12044,"branch":"patch/pivot-header-panel-unsealed","expected":"713f0c4c6038c823d49af44166fdd1e6e807e096","type":"Microsoft.UI.Xaml.Controls.Primitives.PivotHeaderPanel","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12045,"branch":"patch/tick-bar-unsealed","expected":"036640e3a80f6eb0c17d345d79aad65f96436d1d","type":"Microsoft.UI.Xaml.Controls.Primitives.TickBar","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12046,"branch":"patch/thumb-unsealed","expected":"8e08e849f6c0f1d210fdcca2f6a00b39a22a63c2","type":"Microsoft.UI.Xaml.Controls.Primitives.Thumb","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12272,"branch":"patch/column-definition-unsealed","expected":"08a4393b7360b9494acdce328529127dcc760783","type":"Microsoft.UI.Xaml.Controls.ColumnDefinition","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12273,"branch":"patch/picker-flyout-presenter-unsealed","expected":"ada4cd68b5754d590218a48e7f1024c5647fe8fd","type":"Microsoft.UI.Xaml.Controls.PickerFlyoutPresenter","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12274,"branch":"patch/date-picker-flyout-item-unsealed","expected":"44bcd85203405390fb4d16be9932d6c175b61e78","type":"Microsoft.UI.Xaml.Controls.DatePickerFlyoutItem","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12275,"branch":"patch/control-template-unsealed","expected":"a129143fe2c909252b8d7bf397c49a1b0cfa70d3","type":"Microsoft.UI.Xaml.Controls.ControlTemplate","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":true},{"pr":12276,"branch":"patch/column-definition-collection-unsealed","expected":"687926e5872f15681d062fe5a48d79dace75e2e0","type":"Microsoft.UI.Xaml.Controls.ColumnDefinitionCollection","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12277,"branch":"patch/hub-section-collection-unsealed","expected":"07a4400550b4bf3b1a63c567c719e0d508abd6a9","type":"Microsoft.UI.Xaml.Controls.HubSectionCollection","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12278,"branch":"patch/calendar-panel-unsealed","expected":"ae567972f88ec167213657676e83e2d869c0ccc4","type":"Microsoft.UI.Xaml.Controls.Primitives.CalendarPanel","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12279,"branch":"patch/glyphs-unsealed","expected":"9cefa4254e8fd564786d6d76eda9f4808557b7a6","type":"Microsoft.UI.Xaml.Documents.Glyphs","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12280,"branch":"patch/looping-selector-unsealed","expected":"1d9ab03c6cf53de9fe98dc9c2bd92d2c1fb4c044","type":"Microsoft.UI.Xaml.Controls.Primitives.LoopingSelector","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12281,"branch":"patch/looping-selector-item-unsealed","expected":"ecc824062114a6d2feaa8a4989b6c272ebd2d7e7","type":"Microsoft.UI.Xaml.Controls.Primitives.LoopingSelectorItem","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12282,"branch":"patch/looping-selector-panel-unsealed","expected":"49d151aa96350245f2b77ecccf01a320c859a21f","type":"Microsoft.UI.Xaml.Controls.Primitives.LoopingSelectorPanel","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false}]
+    env:
+      PR: ${{ matrix.pr }}
+      BRANCH: ${{ matrix.branch }}
+      EXPECTED: ${{ matrix.expected }}
+      EXPECTED_TYPE: ${{ matrix.type }}
+      EXPECTED_DLL: ${{ matrix.dll }}
+      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.expected }}
+          fetch-depth: 0
+      - name: Synchronize reviewed source with the pinned upstream
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch origin "refs/heads/$env:BRANCH"
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD).Trim() -ne $env:EXPECTED) { throw 'PR head changed; refusing to overwrite' }
+          git fetch https://github.com/microsoft/microsoft-ui-xaml.git $env:UPSTREAM
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD).Trim() -ne $env:UPSTREAM) { throw 'Cannot fetch pinned upstream' }
+          git merge --no-edit --no-ff $env:UPSTREAM
+          if ($LASTEXITCODE -ne 0) {
+            $conflicts = @(git diff --name-only --diff-filter=U)
+            # This is a narrowly scoped list of generated outputs, not source inputs.
+            $invalid = @($conflicts | Where-Object {
+              $_ -notmatch '^dxaml/(?:xcp/dxaml/(?:idl/winrt/|lib/winrtgeneratedclasses/|dllsrv/exts/phone/)|phone/(?:idl/|lib/)).*(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/CreatorMap\.inl$)' -and
+              $_ -notmatch '^controls/dev/(?:Generated/.*\.properties\.(?:h|cpp)$|dll/XamlMetadataProviderGenerated\.h$)' -and
+              $_ -notmatch '^src/XamlCompiler/BuildTasks/Microsoft/Xaml/XamlCompiler/CodeGenerators/CppWinRT/CppWinRT_(?:Templated)?MetadataDelegates\.cs$'
+            })
+            if ($conflicts.Count -eq 0 -or $invalid.Count -gt 0) {
+              git diff --name-only --diff-filter=U | Write-Host
+              git merge --abort
+              throw "Manual source merge required: $($invalid -join ', ')"
+            }
+            foreach ($path in $conflicts) {
+              Write-Host "Resolving generated output via upstream plus official regeneration: $path"
+              git checkout --theirs -- $path
+              if ($LASTEXITCODE -ne 0) { throw "Cannot restore upstream generated file $path" }
+              git add -- $path
+              if ($LASTEXITCODE -ne 0) { throw "Cannot stage $path" }
+            }
+            git commit --no-edit
+            if ($LASTEXITCODE -ne 0) { throw 'Merge commit failed' }
+          }
+          git submodule sync --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'Submodule sync failed' }
+          git submodule update --init --recursive --checkout
+          if ($LASTEXITCODE -ne 0) { throw 'Submodule update failed' }
+          git diff --stat $env:UPSTREAM HEAD
+          if ($env:KIND -eq 'withdrawn') {
+            git diff --quiet $env:UPSTREAM HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'Withdrawn PR unexpectedly contains changes' }
+          }
+          git diff --quiet $env:UPSTREAM HEAD -- .github/workflows
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected PR-specific workflow change' }
+          if (@(git status --porcelain -uall).Count -ne 0) { throw 'Unexpected dirty source checkout' }
+      - name: Run canonical XamlOM generator and commit substantive outputs
+        if: matrix.kind == 'xamlom'
+        shell: pwsh
+        run: |
+          $envFile = Join-Path $env:RUNNER_TEMP 'winui-initialized-env.txt'
+          $initScript = Join-Path $env:RUNNER_TEMP 'initialize-winui.cmd'
+          @"
+          @echo off
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          set > "$envFile"
+          "@ | Set-Content -Path $initScript -Encoding ascii
+          cmd /d /s /c "call `"$initScript`""
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $envFile)) { throw 'init.cmd failed' }
+          foreach ($line in [IO.File]::ReadLines($envFile)) {
+            if (-not $line.StartsWith('=') -and $line -match '^([^=]+)=(.*)
+          $changed = @( @(git diff --name-only) + @(git ls-files --others --exclude-standard) | Where-Object { $_ } | Sort-Object -Unique)
+          foreach ($path in $changed) {
+            # Retain identical upstream whitespace only; never discard substantive generated code.
+            git diff --quiet $env:UPSTREAM HEAD -- $path
+            $unchangedUpstream = $LASTEXITCODE -eq 0
+            git ls-files --error-unmatch -- $path 2>$null
+            $tracked = $LASTEXITCODE -eq 0
+            if ($tracked -and $unchangedUpstream) {
+              git diff --quiet -w --ignore-blank-lines --ignore-cr-at-eol -- $path
+              if ($LASTEXITCODE -eq 0) {
+                Write-Host "Ignoring whitespace-only upstream drift: $path"
+                git restore --worktree -- $path
+                if ($LASTEXITCODE -ne 0) { throw "Failed to restore whitespace-only drift: $path" }
+              }
+            }
+          }
+          $changed = @( @(git diff --name-only) + @(git ls-files --others --exclude-standard) | Where-Object { $_ } | Sort-Object -Unique)
+          $unexpected = @($changed | Where-Object { $_ -notmatch '^dxaml/(?:xcp|phone)/' -or $_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/' -or $_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/|/CreatorMap\.inl$)' })
+          if ($unexpected.Count -gt 0) { throw "Unexpected generator paths: $($unexpected -join ', ')" }
+          $type = $env:EXPECTED_TYPE.Split('.')[-1]
+          $idls = @(Get-ChildItem dxaml/xcp/dxaml/idl/winrt,dxaml/phone/idl -Recurse -Filter *.idl)
+          $blocks = @()
+          $pattern = '(?ms)^\s*(?:unsealed\s+)?runtimeclass\s+' + [regex]::Escape($type) + '\b.*?^\s{4}\};'
+          foreach ($file in $idls) {
+            $match = [regex]::Match([IO.File]::ReadAllText($file.FullName), $pattern)
+            if ($match.Success) { $blocks += $match.Value }
+          }
+          if ($blocks.Count -ne 1) { throw "Expected one runtimeclass declaration of $type; found $($blocks.Count)" }
+          Write-Host $blocks[0]
+          if ($blocks[0] -notmatch 'unsealed\s+runtimeclass' -or $blocks[0] -notmatch 'contract\(Microsoft\.UI\.Xaml\.WinUIContract,\s*12\)' -or $blocks[0] -notmatch ('I' + [regex]::Escape($type) + 'Factory[2-9][0-9]*')) { throw "Missing versioned composable construction for $type" }
+          if ($changed.Count -gt 0) {
+            foreach ($path in $changed) { git add -- $path; if ($LASTEXITCODE -ne 0) { throw "Cannot stage $path" } }
+            git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
+            if ($LASTEXITCODE -ne 0) { throw 'Generated diff failed whitespace validation' }
+            git commit -m 'Regenerate XamlOM outputs against current main'
+            if ($LASTEXITCODE -ne 0) { throw 'Generated commit failed' }
+          } else { Write-Host 'Canonical XamlOM generation produced no new substantive changes.' }
+      - name: Run XAML compiler T4 preprocessing for ControlTemplate
+        if: matrix.t4
+        shell: cmd
+        run: |
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          msbuild src\XamlCompiler\Exe\Microsoft.UI.Xaml.Markup.Compiler.Executable.csproj /t:TransformAll /p:TransformOnBuild=true /p:TransformOutOfDateOnly=false /m:2 /v:m
+      - name: Commit regenerated C++/WinRT metadata delegates
+        if: matrix.t4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $changed = @(git diff --name-only)
+          foreach ($path in $changed) {
+            if ($path -notmatch '^src/XamlCompiler/BuildTasks/Microsoft/Xaml/XamlCompiler/CodeGenerators/CppWinRT/CppWinRT_(?:Templated)?MetadataDelegates\.cs$') {
+              git diff --quiet -w --ignore-blank-lines --ignore-cr-at-eol -- $path
+              if ($LASTEXITCODE -ne 0) { throw "Unexpected substantive T4 generation: $path" }
+              git restore -- $path
+              if ($LASTEXITCODE -ne 0) { throw "Cannot restore whitespace-only T4 drift: $path" }
+            }
+          }
+          $changed = @(git diff --name-only)
+          if ($changed.Count -gt 0) {
+            foreach ($path in $changed) { git add -- $path; if ($LASTEXITCODE -ne 0) { throw "Cannot stage $path" } }
+            git commit -m 'Regenerate XAML compiler metadata delegates'
+            if ($LASTEXITCODE -ne 0) { throw 'T4 commit failed' }
+          }
+      - name: Check clean source before temporary registration package
+        shell: pwsh
+        run: |
+          if (@(git status --porcelain -uall).Count -ne 0) { throw 'Unexpected source changes before build' }
+      - uses: actions/download-artifact@v4
+        if: matrix.kind != 'withdrawn'
+        with:
+          name: versioned-registration-task
+          path: PackageStore
+          run-id: 52055466376
+          repository: hoshiizumiya/microsoft-ui-xaml
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Select locally built package using repository update script
+        if: matrix.kind != 'withdrawn'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nuspec = 'controls/tools/CustomTasks/NuSpecs/MUXCustomBuildTasks.nuspec'
+          $value = [IO.File]::ReadAllText((Resolve-Path $nuspec))
+          if ($value -notmatch '<version>1\.0\.125-winui3</version>') { throw 'Unexpected published package version' }
+          $value = $value.Replace('<version>1.0.125-winui3</version>', "<version>$env:TEST_PACKAGE_VERSION</version>")
+          [IO.File]::WriteAllText((Resolve-Path $nuspec), $value)
+          & ./controls/tools/CustomTasks/NuSpecs/UpdateReferences.ps1
+          foreach ($path in @('packages.config','controls/dev/dll/packages.config','eng/Versions.props')) {
+            if ((Get-Content $path -Raw) -notmatch [regex]::Escape($env:TEST_PACKAGE_VERSION)) { throw "Package reference not updated in $path" }
+          }
+      - name: Record temporary package reference changes
+        if: matrix.kind != 'withdrawn'
+        shell: pwsh
+        run: |
+          $paths = @(git diff --name-only)
+          if ($paths.Count -eq 0) { throw 'No temporary package reference changes' }
+          foreach ($path in $paths) {
+            if ((Get-Content $path -Raw) -notmatch [regex]::Escape($env:TEST_PACKAGE_VERSION)) { throw "Unexpected temporary package edit: $path" }
+          }
+          $paths | Set-Content (Join-Path $env:RUNNER_TEMP 'temporary-package-paths.txt')
+      - name: Build canonical product with verified registration task
+        if: matrix.kind != 'withdrawn'
+        shell: cmd
+        run: |
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          call Build.cmd product /nomock /restore /q /b
+      - name: Prove the locally built DLL was restored
+        if: matrix.kind != 'withdrawn'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = (Get-Content PackageStore/CustomTasks.sha256 -Raw).Trim()
+          $dll = Get-Item "packages/MUXCustomBuildTasks.$env:TEST_PACKAGE_VERSION/build/CustomTasks.dll"
+          if ($expected -ne 'D88EECD4CF3AC5F1E417539C03B24FBD11AE51DC01B703B5E59C1167E07878C2') { throw 'Unexpected validation artifact hash' }
+          $actual = (Get-FileHash $dll.FullName -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "Task package DLL hash mismatch: $actual vs $expected" }
+          Write-Host "Patched task verified by SHA256: $actual"
+      - name: Verify generated class registration and owning DLL
+        if: matrix.kind != 'withdrawn'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem BuildOutput -Filter LiftedWinRTClassRegistrations.xml -File -Recurse)
+          if ($files.Count -eq 0) { throw 'No class registration XML generated' }
+          New-Item -ItemType Directory -Path registration-evidence -Force | Out-Null
+          $rows = foreach ($file in $files) {
+            [xml]$doc = Get-Content $file.FullName -Raw
+            $entries = @($doc.SelectNodes("//*[local-name()='InProcessServer']") | ForEach-Object {
+              $server = $_.SelectSingleNode("*[local-name()='Path']").InnerText
+              $_.SelectNodes("*[local-name()='ActivatableClass']") | ForEach-Object {
+                [pscustomobject]@{ Class = $_.GetAttribute('ActivatableClassId'); Server = $server }
+              }
+            })
+            if ($entries.Count -eq 0) { throw "Empty class registration: $($file.FullName)" }
+            $relative = [IO.Path]::GetRelativePath((Get-Location).Path, $file.FullName)
+            Write-Host "$relative : $($entries.Count) registrations"
+            if ($env:EXPECTED_TYPE) {
+              $match = @($entries | Where-Object Class -eq $env:EXPECTED_TYPE)
+              if ($match.Count -ne 1 -or $match[0].Server -ne $env:EXPECTED_DLL) { throw "Incorrect or missing registration of $env:EXPECTED_TYPE in $relative : $($match | ConvertTo-Json -Compress)" }
+              Write-Host "VERIFIED $env:EXPECTED_TYPE -> $env:EXPECTED_DLL"
+            }
+            if (@($entries | Where-Object Class -eq 'Microsoft.UI.Xaml.Controls.ItemContainerGenerator').Count -ne 0) { throw 'Framework-only ItemContainerGenerator incorrectly registered' }
+            foreach ($known in @('Microsoft.UI.Xaml.Controls.Button','Microsoft.UI.Xaml.Media.Animation.Transition')) {
+              if (@($entries | Where-Object { $_.Class -eq $known -and $_.Server -eq 'Microsoft.UI.Xaml.dll' }).Count -ne 1) { throw "Existing registration changed: $known" }
+            }
+            $entries | ForEach-Object { "$relative|$($_.Server)|$($_.Class)" }
+          }
+          $rows | Sort-Object -Unique | Set-Content registration-evidence/registrations.txt
+          "Verified $env:EXPECTED_TYPE $env:EXPECTED_DLL across $($files.Count) manifests" | Add-Content $env:GITHUB_STEP_SUMMARY
+      - name: Restore validation-only references and commit build-generated controls output
+        if: matrix.kind != 'withdrawn'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $paths = @(Get-Content (Join-Path $env:RUNNER_TEMP 'temporary-package-paths.txt'))
+          foreach ($path in $paths) {
+            git restore --worktree -- $path
+            if ($LASTEXITCODE -ne 0) { throw "Cannot restore temporary reference $path" }
+          }
+          $changed = @( @(git diff --name-only) + @(git ls-files --others --exclude-standard) | Where-Object { $_ -and $_ -notmatch '^registration-evidence/|^PackageStore/' } | Sort-Object -Unique)
+          foreach ($path in $changed) {
+            git ls-files --error-unmatch -- $path 2>$null
+            $tracked = $LASTEXITCODE -eq 0
+            if ($tracked) {
+              git diff --quiet -w --ignore-blank-lines --ignore-cr-at-eol -- $path
+              if ($LASTEXITCODE -eq 0) {
+                Write-Host "Ignoring whitespace-only build drift: $path"
+                git restore --worktree -- $path
+                if ($LASTEXITCODE -ne 0) { throw "Cannot restore whitespace-only build drift: $path" }
+                continue
+              }
+            }
+            if ($env:KIND -ne 'controls' -or $path -notmatch '^controls/dev/(?:Generated/.*\.properties\.(?:h|cpp)$|dll/XamlMetadataProviderGenerated\.h$)') { throw "Unexpected substantive product build output: $path" }
+            git add -- $path
+            if ($LASTEXITCODE -ne 0) { throw "Cannot stage $path" }
+          }
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git diff --cached --stat
+            git commit -m 'Regenerate controls metadata provider and properties through product build'
+            if ($LASTEXITCODE -ne 0) { throw 'Controls generated commit failed' }
+          }
+          git diff --quiet
+          if ($LASTEXITCODE -ne 0) { throw 'Uncommitted tracked changes after product build' }
+      - name: Stage verified head without modifying the original PR branch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git diff --quiet $env:UPSTREAM HEAD -- .github/workflows
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected workflow modification' }
+          git diff $env:UPSTREAM HEAD --name-only
+          git fetch origin "refs/heads/$env:BRANCH"
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD).Trim() -ne $env:EXPECTED) { throw 'Original PR branch moved; refusing to publish' }
+          $stage = "automation/unseal-verified-$env:PR-20261227"
+          git fetch origin "refs/heads/$stage"
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD).Trim() -ne $env:UPSTREAM) { throw 'Verified staging branch moved; refusing overwrite' }
+          git merge-base --is-ancestor $env:EXPECTED HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate is not a fast-forward of original PR' }
+          git push origin "HEAD:refs/heads/$stage"
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to push verified candidate' }
+          $head = (git rev-parse HEAD).Trim()
+          New-Item -ItemType Directory -Path registration-evidence -Force | Out-Null
+          "$env:PR|$env:BRANCH|$env:EXPECTED|$head|$env:EXPECTED_TYPE|$env:EXPECTED_DLL" | Set-Content registration-evidence/verified-head.txt
+          "VERIFIED PR #$env:PR : $head (original $env:EXPECTED)" | Add-Content $env:GITHUB_STEP_SUMMARY
+          Write-Host "VERIFIED_HEAD $env:PR $head"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ matrix.pr }}
+          path: registration-evidence/
+          if-no-files-found: error
+) {
+              [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+            }
+          }
+          Remove-Item $envFile, $initScript -Force
+          if (-not $env:RepoRoot -or -not $env:BuildOutputRoot) { throw 'Missing initialized build variables' }
+          $dirty = @(git status --porcelain -uall)
+          if ($dirty.Count -gt 0) { throw "Unexpected init changes: $($dirty -join '; ')" }
+          $log = Join-Path $env:RUNNER_TEMP 'runcodegen.log'
+          cmd /d /s /c "call dxaml\xcp\runcodegen.cmd > `"$log`" 2>&1"
+          $codegenExitCode = $LASTEXITCODE
+          $out = @(Get-Content $log)
+          $out | Write-Host
+          if (-not ($out | Select-String -SimpleMatch 'Code-gen succeeded') -or ($out | Select-String -SimpleMatch 'Code-gen FAILED') -or ($out | Select-String -SimpleMatch 'Build FAILED.')) { throw "Canonical codegen failed ($codegenExitCode)" }
+          $changed = @( @(git diff --name-only) + @(git ls-files --others --exclude-standard) | Where-Object { $_ } | Sort-Object -Unique)
+          foreach ($path in $changed) {
+            # Retain identical upstream whitespace only; never discard substantive generated code.
+            git diff --quiet $env:UPSTREAM HEAD -- $path
+            $unchangedUpstream = $LASTEXITCODE -eq 0
+            git ls-files --error-unmatch -- $path 2>$null
+            $tracked = $LASTEXITCODE -eq 0
+            if ($tracked -and $unchangedUpstream) {
+              git diff --quiet -w --ignore-blank-lines --ignore-cr-at-eol -- $path
+              if ($LASTEXITCODE -eq 0) {
+                Write-Host "Ignoring whitespace-only upstream drift: $path"
+                git restore --worktree -- $path
+                if ($LASTEXITCODE -ne 0) { throw "Failed to restore whitespace-only drift: $path" }
+              }
+            }
+          }
+          $changed = @( @(git diff --name-only) + @(git ls-files --others --exclude-standard) | Where-Object { $_ } | Sort-Object -Unique)
+          $unexpected = @($changed | Where-Object { $_ -notmatch '^dxaml/(?:xcp|phone)/' -or $_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/' -or $_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/|/CreatorMap\.inl$)' })
+          if ($unexpected.Count -gt 0) { throw "Unexpected generator paths: $($unexpected -join ', ')" }
+          $type = $env:EXPECTED_TYPE.Split('.')[-1]
+          $idls = @(Get-ChildItem dxaml/xcp/dxaml/idl/winrt,dxaml/phone/idl -Recurse -Filter *.idl)
+          $blocks = @()
+          $pattern = '(?ms)^\s*(?:unsealed\s+)?runtimeclass\s+' + [regex]::Escape($type) + '\b.*?^\s{4}\};'
+          foreach ($file in $idls) {
+            $match = [regex]::Match([IO.File]::ReadAllText($file.FullName), $pattern)
+            if ($match.Success) { $blocks += $match.Value }
+          }
+          if ($blocks.Count -ne 1) { throw "Expected one runtimeclass declaration of $type; found $($blocks.Count)" }
+          Write-Host $blocks[0]
+          if ($blocks[0] -notmatch 'unsealed\s+runtimeclass' -or $blocks[0] -notmatch 'contract\(Microsoft\.UI\.Xaml\.WinUIContract,\s*12\)' -or $blocks[0] -notmatch ('I' + [regex]::Escape($type) + 'Factory[2-9][0-9]*')) { throw "Missing versioned composable construction for $type" }
+          if ($changed.Count -gt 0) {
+            foreach ($path in $changed) { git add -- $path; if ($LASTEXITCODE -ne 0) { throw "Cannot stage $path" } }
+            git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
+            if ($LASTEXITCODE -ne 0) { throw 'Generated diff failed whitespace validation' }
+            git commit -m 'Regenerate XamlOM outputs against current main'
+            if ($LASTEXITCODE -ne 0) { throw 'Generated commit failed' }
+          } else { Write-Host 'Canonical XamlOM generation produced no new substantive changes.' }
+      - name: Run XAML compiler T4 preprocessing for ControlTemplate
+        if: matrix.t4
+        shell: cmd
+        run: |
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          msbuild src\XamlCompiler\Exe\Microsoft.UI.Xaml.Markup.Compiler.Executable.csproj /t:TransformAll /p:TransformOnBuild=true /p:TransformOutOfDateOnly=false /m:2 /v:m
+      - name: Commit regenerated C++/WinRT metadata delegates
+        if: matrix.t4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $changed = @(git diff --name-only)
+          foreach ($path in $changed) {
+            if ($path -notmatch '^src/XamlCompiler/BuildTasks/Microsoft/Xaml/XamlCompiler/CodeGenerators/CppWinRT/CppWinRT_(?:Templated)?MetadataDelegates\.cs$') {
+              git diff --quiet -w --ignore-blank-lines --ignore-cr-at-eol -- $path
+              if ($LASTEXITCODE -ne 0) { throw "Unexpected substantive T4 generation: $path" }
+              git restore -- $path
+              if ($LASTEXITCODE -ne 0) { throw "Cannot restore whitespace-only T4 drift: $path" }
+            }
+          }
+          $changed = @(git diff --name-only)
+          if ($changed.Count -gt 0) {
+            foreach ($path in $changed) { git add -- $path; if ($LASTEXITCODE -ne 0) { throw "Cannot stage $path" } }
+            git commit -m 'Regenerate XAML compiler metadata delegates'
+            if ($LASTEXITCODE -ne 0) { throw 'T4 commit failed' }
+          }
+      - name: Check clean source before temporary registration package
+        shell: pwsh
+        run: |
+          if (@(git status --porcelain -uall).Count -ne 0) { throw 'Unexpected source changes before build' }
+      - uses: actions/download-artifact@v4
+        if: matrix.kind != 'withdrawn'
+        with:
+          name: versioned-registration-task
+          path: PackageStore
+          run-id: 52055466376
+          repository: hoshiizumiya/microsoft-ui-xaml
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+PACKAGE_SCRIPT
+      - name: Record temporary package reference changes
+        if: matrix.kind != 'withdrawn'
+        shell: pwsh
+        run: |
+          $paths = @(git diff --name-only)
+          if ($paths.Count -eq 0) { throw 'No temporary package reference changes' }
+          foreach ($path in $paths) {
+            if ((Get-Content $path -Raw) -notmatch [regex]::Escape($env:TEST_PACKAGE_VERSION)) { throw "Unexpected temporary package edit: $path" }
+          }
+          $paths | Set-Content (Join-Path $env:RUNNER_TEMP 'temporary-package-paths.txt')
+      - name: Build canonical product with verified registration task
+        if: matrix.kind != 'withdrawn'
+        shell: cmd
+        run: |
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          call Build.cmd product /nomock /restore /q /b
+VERIFY_SCRIPT
+      - name: Restore validation-only references and commit build-generated controls output
+        if: matrix.kind != 'withdrawn'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $paths = @(Get-Content (Join-Path $env:RUNNER_TEMP 'temporary-package-paths.txt'))
+          foreach ($path in $paths) {
+            git restore --worktree -- $path
+            if ($LASTEXITCODE -ne 0) { throw "Cannot restore temporary reference $path" }
+          }
+          $changed = @( @(git diff --name-only) + @(git ls-files --others --exclude-standard) | Where-Object { $_ -and $_ -notmatch '^registration-evidence/|^PackageStore/' } | Sort-Object -Unique)
+          foreach ($path in $changed) {
+            git ls-files --error-unmatch -- $path 2>$null
+            $tracked = $LASTEXITCODE -eq 0
+            if ($tracked) {
+              git diff --quiet -w --ignore-blank-lines --ignore-cr-at-eol -- $path
+              if ($LASTEXITCODE -eq 0) {
+                Write-Host "Ignoring whitespace-only build drift: $path"
+                git restore --worktree -- $path
+                if ($LASTEXITCODE -ne 0) { throw "Cannot restore whitespace-only build drift: $path" }
+                continue
+              }
+            }
+            if ($env:KIND -ne 'controls' -or $path -notmatch '^controls/dev/(?:Generated/.*\.properties\.(?:h|cpp)$|dll/XamlMetadataProviderGenerated\.h$)') { throw "Unexpected substantive product build output: $path" }
+            git add -- $path
+            if ($LASTEXITCODE -ne 0) { throw "Cannot stage $path" }
+          }
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git diff --cached --stat
+            git commit -m 'Regenerate controls metadata provider and properties through product build'
+            if ($LASTEXITCODE -ne 0) { throw 'Controls generated commit failed' }
+          }
+          git diff --quiet
+          if ($LASTEXITCODE -ne 0) { throw 'Uncommitted tracked changes after product build' }
+      - name: Stage verified head without modifying the original PR branch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git diff --quiet $env:UPSTREAM HEAD -- .github/workflows
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected workflow modification' }
+          git diff $env:UPSTREAM HEAD --name-only
+          git fetch origin "refs/heads/$env:BRANCH"
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD).Trim() -ne $env:EXPECTED) { throw 'Original PR branch moved; refusing to publish' }
+          $stage = "automation/unseal-verified-$env:PR-20261227"
+          git fetch origin "refs/heads/$stage"
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD).Trim() -ne $env:UPSTREAM) { throw 'Verified staging branch moved; refusing overwrite' }
+          git merge-base --is-ancestor $env:EXPECTED HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate is not a fast-forward of original PR' }
+          git push origin "HEAD:refs/heads/$stage"
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to push verified candidate' }
+          $head = (git rev-parse HEAD).Trim()
+          New-Item -ItemType Directory -Path registration-evidence -Force | Out-Null
+          "$env:PR|$env:BRANCH|$env:EXPECTED|$head|$env:EXPECTED_TYPE|$env:EXPECTED_DLL" | Set-Content registration-evidence/verified-head.txt
+          "VERIFIED PR #$env:PR : $head (original $env:EXPECTED)" | Add-Content $env:GITHUB_STEP_SUMMARY
+          Write-Host "VERIFIED_HEAD $env:PR $head"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ matrix.pr }}
+          path: registration-evidence/
+          if-no-files-found: error
