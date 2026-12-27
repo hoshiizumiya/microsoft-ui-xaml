@@ -1,0 +1,165 @@
+name: Validate versioned WinRT class registration
+on:
+  push:
+    branches:
+      - automation/versioned-class-registration-validation-20261227
+    paths:
+      - .github/workflows/validate-versioned-class-registration-20261227.yml
+permissions:
+  contents: read
+env:
+  TEST_PACKAGE_VERSION: 1.0.126-winui3-registrationtest
+jobs:
+  build-task:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: d9b3f6edf9152c122ee1c0341dea4f7381bce555
+      - name: Build official CustomTasks solution and local test package
+        shell: cmd
+        run: |
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          msbuild controls\CustomTasks.sln /restore /m:2 /nr:false /p:Configuration=Release /p:Platform="Any CPU"
+          if errorlevel 1 exit /b 1
+          nuget.exe pack controls\tools\CustomTasks\NuSpecs\MUXCustomBuildTasks.nuspec -Version %TEST_PACKAGE_VERSION% -OutputDirectory PackageStore
+          if errorlevel 1 exit /b 1
+      - name: Verify package contents
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = Get-Item "PackageStore/MUXCustomBuildTasks.$env:TEST_PACKAGE_VERSION.nupkg"
+          $zip = [IO.Compression.ZipFile]::OpenRead($package.FullName)
+          try {
+            foreach ($path in @('build/CustomTasks.dll','build/native/CustomTasks.dll')) {
+              $entry = $zip.GetEntry($path)
+              if (-not $entry) { throw "Missing $path" }
+              $stream = $entry.Open()
+              try { $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) } finally { $stream.Dispose() }
+              Write-Host "$path SHA256=$hash"
+              if ($path -eq 'build/CustomTasks.dll') { $hash | Set-Content PackageStore/CustomTasks.sha256 }
+            }
+          } finally { $zip.Dispose() }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: versioned-registration-task
+          path: |
+            PackageStore/MUXCustomBuildTasks.*-registrationtest.nupkg
+            PackageStore/CustomTasks.sha256
+          if-no-files-found: error
+  product:
+    needs: build-task
+    name: "Registration - ${{ matrix.id }}"
+    runs-on: windows-2025
+    timeout-minutes: 160
+    strategy:
+      fail-fast: false
+      max-parallel: 11
+      matrix:
+        include: [{"id":"baseline-original","ref":"340ddcddaa81c2b790c63a7ce3db6a4759217c81","patched":false,"type":"","dll":""},{"id":"baseline-patched","ref":"340ddcddaa81c2b790c63a7ce3db6a4759217c81","patched":true,"type":"","dll":""},{"id":"12025","ref":"b3cf643711052e200f33d9025c67f0e68bc4ae66","patched":true,"type":"Microsoft.UI.Xaml.Controls.UIElementCollection","dll":"Microsoft.UI.Xaml.dll"},{"id":"12028","ref":"f40dcbc7a5dcc02c32df1a30541fa875eabc5d95","patched":true,"type":"Microsoft.UI.Xaml.Controls.ItemCollection","dll":"Microsoft.UI.Xaml.dll"},{"id":"12034","ref":"b32a0d5c498274a0f415df57b458227293a085d3","patched":true,"type":"Microsoft.UI.Xaml.Controls.ScrollViewerView","dll":"Microsoft.UI.Xaml.dll"},{"id":"12037","ref":"b12c0788524a7af2aaedbeee311a7b0b1f5976fe","patched":true,"type":"Microsoft.UI.Xaml.Controls.RowDefinitionCollection","dll":"Microsoft.UI.Xaml.dll"},{"id":"12276","ref":"687926e5872f15681d062fe5a48d79dace75e2e0","patched":true,"type":"Microsoft.UI.Xaml.Controls.ColumnDefinitionCollection","dll":"Microsoft.UI.Xaml.dll"},{"id":"12277","ref":"07a4400550b4bf3b1a63c567c719e0d508abd6a9","patched":true,"type":"Microsoft.UI.Xaml.Controls.HubSectionCollection","dll":"Microsoft.UI.Xaml.dll"},{"id":"12008","ref":"d36272ebdfc56015b6bae44efc683f29618bb99d","patched":true,"type":"Microsoft.UI.Xaml.Controls.SymbolIcon","dll":"Microsoft.UI.Xaml.dll"},{"id":"12282","ref":"49d151aa96350245f2b77ecccf01a320c859a21f","patched":true,"type":"Microsoft.UI.Xaml.Controls.Primitives.LoopingSelectorPanel","dll":"Microsoft.UI.Xaml.Phone.dll"},{"id":"12033","ref":"61093635f6df6c6940bb7ec7a24f7d9aad680135","patched":true,"type":"Microsoft.UI.Xaml.Controls.Primitives.Selector","dll":"Microsoft.UI.Xaml.dll"}]
+    env:
+      EXPECTED_TYPE: ${{ matrix.type }}
+      EXPECTED_DLL: ${{ matrix.dll }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 1
+          submodules: recursive
+      - uses: actions/download-artifact@v4
+        if: matrix.patched
+        with:
+          name: versioned-registration-task
+          path: PackageStore
+      - name: Select locally built package using repository update script
+        if: matrix.patched
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nuspec = 'controls/tools/CustomTasks/NuSpecs/MUXCustomBuildTasks.nuspec'
+          $value = [IO.File]::ReadAllText((Resolve-Path $nuspec))
+          if ($value -notmatch '<version>1\.0\.125-winui3</version>') { throw 'Unexpected published package version' }
+          $value = $value.Replace('<version>1.0.125-winui3</version>', "<version>$env:TEST_PACKAGE_VERSION</version>")
+          [IO.File]::WriteAllText((Resolve-Path $nuspec), $value)
+          & ./controls/tools/CustomTasks/NuSpecs/UpdateReferences.ps1
+          foreach ($path in @('packages.config','controls/dev/dll/packages.config','eng/Versions.props')) {
+            if ((Get-Content $path -Raw) -notmatch [regex]::Escape($env:TEST_PACKAGE_VERSION)) { throw "Package reference not updated in $path" }
+          }
+      - name: Build product with canonical scripts
+        shell: cmd
+        run: |
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          call Build.cmd product /nomock /restore /q
+      - name: Prove the locally built DLL was restored
+        if: matrix.patched
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = (Get-Content PackageStore/CustomTasks.sha256 -Raw).Trim()
+          $dll = Get-Item "packages/MUXCustomBuildTasks.$env:TEST_PACKAGE_VERSION/build/CustomTasks.dll"
+          $actual = (Get-FileHash $dll.FullName -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "Task package DLL hash mismatch: $actual vs $expected" }
+          Write-Host "Patched task verified by SHA256: $actual"
+      - name: Verify generated class registration and owning DLL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem BuildOutput -Filter LiftedWinRTClassRegistrations.xml -File -Recurse)
+          if ($files.Count -eq 0) { throw 'No class registration XML generated' }
+          New-Item -ItemType Directory -Path registration-evidence -Force | Out-Null
+          $rows = foreach ($file in $files) {
+            [xml]$doc = Get-Content $file.FullName -Raw
+            $entries = @($doc.SelectNodes("//*[local-name()='InProcessServer']") | ForEach-Object {
+              $server = $_.SelectSingleNode("*[local-name()='Path']").InnerText
+              $_.SelectNodes("*[local-name()='ActivatableClass']") | ForEach-Object {
+                [pscustomobject]@{ Class = $_.GetAttribute('ActivatableClassId'); Server = $server }
+              }
+            })
+            if ($entries.Count -eq 0) { throw "Empty class registration: $($file.FullName)" }
+            $relative = [IO.Path]::GetRelativePath((Get-Location).Path, $file.FullName)
+            Write-Host "$relative : $($entries.Count) registrations"
+            if ($env:EXPECTED_TYPE) {
+              $match = @($entries | Where-Object Class -eq $env:EXPECTED_TYPE)
+              if ($match.Count -ne 1 -or $match[0].Server -ne $env:EXPECTED_DLL) { throw "Incorrect or missing registration of $env:EXPECTED_TYPE in $relative : $($match | ConvertTo-Json -Compress)" }
+              Write-Host "VERIFIED $env:EXPECTED_TYPE -> $env:EXPECTED_DLL"
+            }
+            if (@($entries | Where-Object Class -eq 'Microsoft.UI.Xaml.Controls.ItemContainerGenerator').Count -ne 0) { throw 'Framework-only ItemContainerGenerator incorrectly registered' }
+            foreach ($known in @('Microsoft.UI.Xaml.Controls.Button','Microsoft.UI.Xaml.Media.Animation.Transition')) {
+              if (@($entries | Where-Object { $_.Class -eq $known -and $_.Server -eq 'Microsoft.UI.Xaml.dll' }).Count -ne 1) { throw "Existing registration changed: $known" }
+            }
+            $entries | ForEach-Object { "$relative|$($_.Server)|$($_.Class)" }
+          }
+          $rows | Sort-Object -Unique | Set-Content registration-evidence/registrations.txt
+          "Verified $env:EXPECTED_TYPE $env:EXPECTED_DLL across $($files.Count) manifests" | Add-Content $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: registrations-${{ matrix.id }}
+          path: registration-evidence/registrations.txt
+          if-no-files-found: error
+  compare-baseline:
+    needs: product
+    if: always()
+    runs-on: windows-2025
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: registrations-baseline-original
+          path: original
+      - uses: actions/download-artifact@v4
+        with:
+          name: registrations-baseline-patched
+          path: patched
+      - name: Compare original and patched registration on unchanged main
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = Get-Content original/registrations.txt
+          $new = Get-Content patched/registrations.txt
+          $changes = @(Compare-Object $old $new)
+          $changes | Format-Table | Out-String | Write-Host
+          $removed = @($changes | Where-Object SideIndicator -eq '<=')
+          if ($removed.Count -ne 0) { throw "Existing registrations removed or reassigned: $($removed.InputObject -join '; ')" }
+          "Main baseline: $($old.Count) original, $($new.Count) patched; $($changes.Count) changes, no removals." | Add-Content $env:GITHUB_STEP_SUMMARY
