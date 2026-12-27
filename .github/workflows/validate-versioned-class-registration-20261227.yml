@@ -17,6 +17,19 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: d9b3f6edf9152c122ee1c0341dea4f7381bce555
+      - name: Use official Windows PowerShell 5.1 reference assemblies for fork-only build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = 'controls/tools/CustomTasks/CustomTasks.csproj'
+          $source = [IO.File]::ReadAllText((Resolve-Path $project))
+          $reference = '(?s)\s*<Reference Include="System\.Management\.Automation">\s*<HintPath>[^<]*</HintPath>\s*</Reference>'
+          $package = '(?s)<PackageReference Include="Microsoft\.PowerShell\.5\.ReferenceAssemblies">\s*<Version>1\.1\.0</Version>\s*</PackageReference>'
+          if ([regex]::Matches($source,$reference).Count -ne 1 -or [regex]::Matches($source,$package).Count -ne 1) { throw 'Unexpected PowerShell reference' }
+          $source = [regex]::Replace($source,$reference,'')
+          $source = [regex]::Replace($source,$package,'<PackageReference Include="Microsoft.PowerShell.5.1.ReferenceAssemblies"><Version>1.0.0</Version></PackageReference>')
+          [IO.File]::WriteAllText((Resolve-Path $project),$source)
+          git diff -- $project | Write-Host
       - name: Build official CustomTasks solution and local test package
         shell: cmd
         run: |
