@@ -1,0 +1,184 @@
+name: Check release and preview derivation surfaces
+on:
+  push:
+    branches:
+      - automation/wrl-picker-20261230
+    paths:
+      - .github/workflows/wrl-picker-20261230.yml
+permissions:
+  contents: write
+  actions: read
+env:
+  UPSTREAM: bfb1ed6c4835fd76abc1bf667641f0ff4a18347d
+  TEST_PACKAGE_VERSION: 1.0.126-winui3-registrationtest
+jobs:
+  review:
+    name: "PR #${{ matrix.pr }} - ${{ matrix.type }}"
+    runs-on: windows-2025
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include: [{"pr":12012,"branch":"patch/picker-flyout-unsealed","expected":"a5fc367f174703ae0b0028840c6d7222655d3674","file":"dxaml/xcp/tools/XCPTypesAutoGen/Modules/Phone/Phone.cs","type":"PickerFlyout","kind":"xamlom","test":"dxaml/test/managed/controls/sample/PickerFlyoutDerivationTests.cs","native":true}]
+    env:
+      PR: ${{ matrix.pr }}
+      BRANCH: ${{ matrix.branch }}
+      EXPECTED: ${{ matrix.expected }}
+      EXPECTED_TYPE: ${{ matrix.type }}
+      EXPECTED_DLL: ${{ matrix.dll }}
+      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.expected }}
+          fetch-depth: 0
+      - name: Keep experimental factory interfaces out of release WRL templates
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          @'
+          from pathlib import Path
+          p=Path('dxaml/xcp/tools/XCPTypesAutoGen/XamlGen/Templates/Code/Phone/PhoneCppCodeGenerator.cs')
+          raw=p.read_bytes()
+          s=raw.decode().replace('\r\n','\n')
+          i=s.index('            List<string> implementedInterfaces',s.index('protected string GetPhoneActivationFactoryTemplateParameters'))
+          s=s[:i]+'''            var preview = GetPhoneActivationFactoryTemplateParameters(cls, includePreviewFactory: true);
+                      if (!VelocityFeatures.IsVelocityVersion(cls.IdlClassInfo.ComposableActivationVersion) ||
+                          VelocityFeatures.GetFeatureName(cls.IdlClassInfo.ComposableActivationVersion) != "Feature_ExperimentalApi")
+                      {
+                          return preview;
+                      }
+
+                      // The release IDL omits the composable factory but retains the existing static interfaces.
+                      var release = GetPhoneActivationFactoryTemplateParameters(cls, includePreviewFactory: false);
+                      return string.Join(System.Environment.NewLine, "", "#ifdef MUX_PRERELEASE", preview, "#else", release, "#endif", "");
+                  }
+
+                  private string GetPhoneActivationFactoryTemplateParameters(ClassDefinition cls, bool includePreviewFactory)
+                  {
+          '''+s[i:]
+          s=s.replace('if (version.IdlClassInfo.HasFactoryMethods)', 'if (version.IdlClassInfo.HasFactoryMethods && (includePreviewFactory || version.Version != cls.IdlClassInfo.ComposableActivationVersion))',1)
+          p.write_bytes(s.replace('\n','\r\n' if b'\r\n' in raw else '\n').encode())
+          '@ | python -
+          if ($LASTEXITCODE) { throw 'Generation source mismatch' }
+          git commit -am "Keep the release WRL factory independent of the preview interface"
+          if ($LASTEXITCODE) { throw 'Commit failed' }
+      - name: Run canonical XamlOM generator and commit substantive outputs
+        if: matrix.kind == 'xamlom'
+        shell: pwsh
+        run: |
+          $envFile = Join-Path $env:RUNNER_TEMP 'winui-initialized-env.txt'
+          $initScript = Join-Path $env:RUNNER_TEMP 'initialize-winui.cmd'
+          @"
+          @echo off
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          set > "$envFile"
+          "@ | Set-Content -Path $initScript -Encoding ascii
+          cmd /d /s /c "call `"$initScript`""
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $envFile)) { throw 'init.cmd failed' }
+          foreach ($line in [IO.File]::ReadLines($envFile)) {
+            if (-not $line.StartsWith('=') -and $line -match '^([^=]+)=(.*)$') {
+              [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+            }
+          }
+          Remove-Item $envFile, $initScript -Force
+          if (-not $env:RepoRoot -or -not $env:BuildOutputRoot) { throw 'Missing initialized build variables' }
+          $dirty = @(git status --porcelain -uall)
+          if ($dirty.Count -gt 0) { throw "Unexpected init changes: $($dirty -join '; ')" }
+          $log = Join-Path $env:RUNNER_TEMP 'runcodegen.log'
+          cmd /d /s /c "call dxaml\xcp\runcodegen.cmd > `"$log`" 2>&1"
+          $codegenExitCode = $LASTEXITCODE
+          $out = @(Get-Content $log)
+          $out | Write-Host
+          if (-not ($out | Select-String -SimpleMatch 'Code-gen succeeded') -or ($out | Select-String -SimpleMatch 'Code-gen FAILED') -or ($out | Select-String -SimpleMatch 'Build FAILED.')) { throw "Canonical codegen failed ($codegenExitCode)" }
+          $changed = @( @(git diff --name-only) + @(git ls-files --others --exclude-standard) | Where-Object { $_ } | Sort-Object -Unique)
+          foreach ($path in $changed) {
+            # Retain identical upstream whitespace only; never discard substantive generated code.
+            git diff --quiet $env:UPSTREAM HEAD -- $path
+            $unchangedUpstream = $LASTEXITCODE -eq 0
+            git ls-files --error-unmatch -- $path 2>$null
+            $tracked = $LASTEXITCODE -eq 0
+            if ($tracked -and $unchangedUpstream) {
+              git diff --quiet -w --ignore-blank-lines --ignore-cr-at-eol -- $path
+              if ($LASTEXITCODE -eq 0) {
+                Write-Host "Ignoring whitespace-only upstream drift: $path"
+                git restore --worktree -- $path
+                if ($LASTEXITCODE -ne 0) { throw "Failed to restore whitespace-only drift: $path" }
+              }
+            }
+          }
+          $changed = @( @(git diff --name-only) + @(git ls-files --others --exclude-standard) | Where-Object { $_ } | Sort-Object -Unique)
+          $unexpected = @($changed | Where-Object { $_ -notmatch '^dxaml/(?:xcp|phone)/' -or $_ -match '^dxaml/xcp/tools/XCPTypesAutoGen/(?:XamlOM|Modules|OM)/' -or $_ -notmatch '(?:\.g\.(?:h|cpp|cs|idl)$|\.idl$|/generated/|/Generated/|/CreatorMap\.inl$)' })
+          if ($unexpected.Count -gt 0) { throw "Unexpected generator paths: $($unexpected -join ', ')" }
+          $type = $env:EXPECTED_TYPE.Split('.')[-1]
+          $idls = @(Get-ChildItem dxaml/xcp/dxaml/idl/winrt,dxaml/phone/idl -Recurse -Filter *.idl)
+          $blocks = @()
+          $pattern = '(?ms)^\s*(?:unsealed\s+)?runtimeclass\s+' + [regex]::Escape($type) + '\b.*?^\s{4}\};'
+          foreach ($file in $idls) {
+            $match = [regex]::Match([IO.File]::ReadAllText($file.FullName), $pattern)
+            if ($match.Success) { $blocks += $match.Value }
+          }
+          if ($blocks.Count -ne 1) { throw "Expected one runtimeclass declaration of $type; found $($blocks.Count)" }
+          Write-Host $blocks[0]
+          if ($blocks[0] -notmatch 'feature\(Feature_ExperimentalApi\)') { throw 'Constructor feature missing' }
+          if ($blocks[0] -notmatch 'runtimeclass' -or $blocks[0] -notmatch 'contract\(Microsoft\.UI\.Xaml\.WinUIContract,\s*12\)' -or $blocks[0] -notmatch ('I' + [regex]::Escape($type) + 'Factory\w*')) { throw "Missing versioned composable construction for $type" }
+          if ($changed.Count -gt 0) {
+            foreach ($path in $changed) { git add -- $path; if ($LASTEXITCODE -ne 0) { throw "Cannot stage $path" } }
+            git -c core.whitespace=-blank-at-eol,-blank-at-eof diff --cached --check
+            if ($LASTEXITCODE -ne 0) { throw 'Generated diff failed whitespace validation' }
+            git commit -m 'Regenerate XamlOM outputs against current main'
+            if ($LASTEXITCODE -ne 0) { throw 'Generated commit failed' }
+          } else { Write-Host 'Canonical XamlOM generation produced no new substantive changes.' }
+      - name: Verify both declarations against upstream
+        shell: pwsh
+        run: |
+          @'
+          import os, subprocess, re
+          t=os.environ['EXPECTED_TYPE']
+          path='dxaml/phone/idl/Microsoft.UI.Xaml.Phone.idl' if os.environ['KIND']=='xamlom' else 'controls/dev/Repeater/ItemsRepeater.idl'
+          def read(ref):
+              return subprocess.check_output(['git','show',ref+':'+path]).decode().replace('\r','')
+          def block(s):
+              return re.search(r'\bruntimeclass\s+'+t+r'\b[^;{]*\{.*?^\s*};',s,re.S|re.M).group()
+          s=read('HEAD')
+          i=s.index(block(s))
+          s=s[s.rindex('#ifdef MUX_PRERELEASE',0,i):i]+block(s)
+          def surface(on):
+              def choose(m):
+                  parts=m[1].split('#else')
+                  return parts[0] if on else (parts[1] if len(parts)>1 else '')
+              return re.sub(r'#ifdef MUX_PRERELEASE(.*?)#endif',choose,s,flags=re.S)
+          release=surface(False)
+          preview=surface(True)
+          print(release,preview)
+          assert 'unsealed' not in release and 'unsealed' in preview
+          assert 'MUX_PREVIEW' in preview or 'Feature_ExperimentalApi' in preview
+          assert release.split()==block(read(os.environ['UPSTREAM'])).split(), t
+          '@ | python -
+          if ($LASTEXITCODE) { throw 'Release surface differs' }
+      - name: Compare release factory interface list with main
+        shell: pwsh
+        run: |
+          @'
+          import re,os,subprocess
+          def args(ref):
+              s=subprocess.check_output(['git','show',ref+':dxaml/phone/lib/PhoneTypes.g.h']).decode()
+              m=re.search(r'class\s+'+os.environ['EXPECTED_TYPE']+r'Factory\s*:\s*public wrl::AgileActivationFactory<([^>]*)>',s)
+              if not m and ref!='HEAD' and os.environ['PR'] in ['12273','12281','12282']: return ''
+              return m.group(1)
+          result=args('HEAD')
+          print(result)
+          assert '#ifdef MUX_PRERELEASE' in result
+          assert result.split('#else')[1].split('#endif')[0].strip()==args(os.environ['UPSTREAM']).strip()
+          assert 'FactoryFeature_ExperimentalApi' in result.split('#else')[0]
+          '@ | python -
+          if ($LASTEXITCODE) { throw 'WRL mismatch' }
+      - name: Publish reviewed changes
+        shell: pwsh
+        run: |
+          git diff --stat $env:EXPECTED HEAD
+          git push origin "HEAD:refs/heads/automation/wrl-stage-$env:PR-20261230"
+          if ($LASTEXITCODE) { throw 'Stage failed' }
