@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 8afac89dff7d460475611ab311507b39fcca8eb8
+          ref: f91b819e7d4a193e28283391757b156a8690c3eb
           fetch-depth: 0
       - shell: cmd
         run: |
