@@ -150,7 +150,8 @@ jobs:
               def choose(m):
                   parts=m[1].split('#else')
                   return parts[0] if on else (parts[1] if len(parts)>1 else '')
-              return re.sub(r'#ifdef MUX_PRERELEASE(.*?)#endif',choose,s,flags=re.S)
+              body=re.sub(r'#ifndef MUX_PRERELEASE(.*?)#endif',lambda m:'' if on else m[1],s,flags=re.S)
+              return re.sub(r'#ifdef MUX_PRERELEASE(.*?)#endif',choose,body,flags=re.S)
           release=surface(False)
           preview=surface(True)
           print(release,preview)
