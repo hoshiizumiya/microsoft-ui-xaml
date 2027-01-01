@@ -1,0 +1,156 @@
+name: Verify seven reviewed WinUI branches
+on:
+  push:
+    branches:
+      - automation/review-validation-20270102
+    paths:
+      - .github/workflows/review-validation-20270102.yml
+permissions:
+  contents: read
+  actions: read
+env:
+  UPSTREAM: bfb1ed6c4835fd76abc1bf667641f0ff4a18347d
+  TEST_PACKAGE_VERSION: 1.0.126-winui3-registrationtest
+jobs:
+  review:
+    name: "PR #${{ matrix.pr }} - ${{ matrix.type }}"
+    runs-on: windows-2025
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include: [{"pr":12009,"branch":"patch/date-picker-flyout-unsealed","expected":"760332f75aa85629da2ff47fad23fc03543040d0","type":"Microsoft.UI.Xaml.Controls.DatePickerFlyout","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12010,"branch":"patch/time-picker-flyout-unsealed","expected":"64de83ce43f294c815a7947bf3d29f71d9c4e929","type":"Microsoft.UI.Xaml.Controls.TimePickerFlyout","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12012,"branch":"patch/picker-flyout-unsealed","expected":"b817fa83e08960eae5829f4db045dc7477763068","type":"Microsoft.UI.Xaml.Controls.PickerFlyout","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12013,"branch":"patch/date-picker-flyout-presenter-unsealed","expected":"66bdcc8988b1124bfc6cc4a06ff357ee6cbebff9","type":"Microsoft.UI.Xaml.Controls.DatePickerFlyoutPresenter","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12014,"branch":"patch/time-picker-flyout-presenter-unsealed","expected":"1d7502900fb1c738cc04008e102c85d9709a39b1","type":"Microsoft.UI.Xaml.Controls.TimePickerFlyoutPresenter","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false},{"pr":12025,"branch":"patch/ui-element-collection-unsealed","expected":"3e050a44c8a3080b299cfabf89662894c229846d","type":"Microsoft.UI.Xaml.Controls.UIElementCollection","dll":"Microsoft.UI.Xaml.dll","kind":"xamlom","t4":false},{"pr":12280,"branch":"patch/looping-selector-unsealed","expected":"d872606e76311ef117cbe88f68de40806a35f910","type":"Microsoft.UI.Xaml.Controls.Primitives.LoopingSelector","dll":"Microsoft.UI.Xaml.Phone.dll","kind":"xamlom","t4":false}]
+    env:
+      PR: ${{ matrix.pr }}
+      BRANCH: ${{ matrix.branch }}
+      EXPECTED: ${{ matrix.expected }}
+      EXPECTED_TYPE: ${{ matrix.type }}
+      EXPECTED_DLL: ${{ matrix.dll }}
+      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.expected }}
+          persist-credentials: false
+          submodules: recursive
+      - name: Run canonical XamlOM generator and check for drift
+        if: matrix.kind == 'xamlom'
+        shell: pwsh
+        run: |
+          $envFile = Join-Path $env:RUNNER_TEMP 'winui-initialized-env.txt'
+          $initScript = Join-Path $env:RUNNER_TEMP 'initialize-winui.cmd'
+          @"
+          @echo off
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          set > "$envFile"
+          "@ | Set-Content -Path $initScript -Encoding ascii
+          cmd /d /s /c "call `"$initScript`""
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $envFile)) { throw 'init.cmd failed' }
+          foreach ($line in [IO.File]::ReadLines($envFile)) {
+            if (-not $line.StartsWith('=') -and $line -match '^([^=]+)=(.*)$') {
+              [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+            }
+          }
+          Remove-Item $envFile, $initScript -Force
+          if (-not $env:RepoRoot -or -not $env:BuildOutputRoot) { throw 'Missing initialized build variables' }
+          $dirty = @(git status --porcelain -uall)
+          if ($dirty.Count -gt 0) { throw "Unexpected init changes: $($dirty -join '; ')" }
+          $log = Join-Path $env:RUNNER_TEMP 'runcodegen.log'
+          cmd /d /s /c "call dxaml\xcp\runcodegen.cmd > `"$log`" 2>&1"
+          $codegenExitCode = $LASTEXITCODE
+          $out = @(Get-Content $log)
+          $out | Write-Host
+          if (-not ($out | Select-String -SimpleMatch 'Code-gen succeeded') -or ($out | Select-String -SimpleMatch 'Code-gen FAILED') -or ($out | Select-String -SimpleMatch 'Build FAILED.')) { throw "Canonical codegen failed ($codegenExitCode)" }
+          git diff --exit-code --ignore-space-at-eol --ignore-blank-lines
+          if ($LASTEXITCODE -ne 0) { throw 'Generated source drift' }
+          if (@(git ls-files --others --exclude-standard).Count) { throw 'New generated output' }
+          git diff --name-only | ForEach-Object { git restore --worktree -- $_ }
+      - name: Check clean source before temporary registration package
+        shell: pwsh
+        run: |
+          if (@(git status --porcelain -uall).Count -ne 0) { throw 'Unexpected source changes before build' }
+      - uses: actions/download-artifact@v4
+        if: matrix.kind != 'withdrawn'
+        with:
+          name: versioned-registration-task
+          path: PackageStore
+          run-id: 52055466376
+          repository: hoshiizumiya/microsoft-ui-xaml
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Select locally built package using repository update script
+        if: matrix.kind != 'withdrawn'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nuspec = 'controls/tools/CustomTasks/NuSpecs/MUXCustomBuildTasks.nuspec'
+          $value = [IO.File]::ReadAllText((Resolve-Path $nuspec))
+          if ($value -notmatch '<version>1\.0\.125-winui3</version>') { throw 'Unexpected published package version' }
+          $value = $value.Replace('<version>1.0.125-winui3</version>', "<version>$env:TEST_PACKAGE_VERSION</version>")
+          [IO.File]::WriteAllText((Resolve-Path $nuspec), $value)
+          & ./controls/tools/CustomTasks/NuSpecs/UpdateReferences.ps1
+          foreach ($path in @('packages.config','controls/dev/dll/packages.config','eng/Versions.props')) {
+            if ((Get-Content $path -Raw) -notmatch [regex]::Escape($env:TEST_PACKAGE_VERSION)) { throw "Package reference not updated in $path" }
+          }
+      - name: Record temporary package reference changes
+        if: matrix.kind != 'withdrawn'
+        shell: pwsh
+        run: |
+          $paths = @(git diff --name-only)
+          if ($paths.Count -eq 0) { throw 'No temporary package reference changes' }
+          foreach ($path in $paths) {
+            if ((Get-Content $path -Raw) -notmatch [regex]::Escape($env:TEST_PACKAGE_VERSION)) { throw "Unexpected temporary package edit: $path" }
+          }
+          $paths | Set-Content (Join-Path $env:RUNNER_TEMP 'temporary-package-paths.txt')
+      - name: Build canonical product with verified registration task
+        if: matrix.kind != 'withdrawn'
+        shell: cmd
+        run: |
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          call Build.cmd product /nomock /restore /q /b
+      - name: Prove the locally built DLL was restored
+        if: matrix.kind != 'withdrawn'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = (Get-Content PackageStore/CustomTasks.sha256 -Raw).Trim()
+          $dll = Get-Item "packages/MUXCustomBuildTasks.$env:TEST_PACKAGE_VERSION/build/CustomTasks.dll"
+          if ($expected -ne 'D88EECD4CF3AC5F1E417539C03B24FBD11AE51DC01B703B5E59C1167E07878C2') { throw 'Unexpected validation artifact hash' }
+          $actual = (Get-FileHash $dll.FullName -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "Task package DLL hash mismatch: $actual vs $expected" }
+          Write-Host "Patched task verified by SHA256: $actual"
+      - name: Verify generated class registration and owning DLL
+        if: matrix.kind != 'withdrawn'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem BuildOutput -Filter LiftedWinRTClassRegistrations.xml -File -Recurse)
+          if ($files.Count -eq 0) { throw 'No class registration XML generated' }
+          New-Item -ItemType Directory -Path registration-evidence -Force | Out-Null
+          $rows = foreach ($file in $files) {
+            [xml]$doc = Get-Content $file.FullName -Raw
+            $entries = @($doc.SelectNodes("//*[local-name()='InProcessServer']") | ForEach-Object {
+              $server = $_.SelectSingleNode("*[local-name()='Path']").InnerText
+              $_.SelectNodes("*[local-name()='ActivatableClass']") | ForEach-Object {
+                [pscustomobject]@{ Class = $_.GetAttribute('ActivatableClassId'); Server = $server }
+              }
+            })
+            if ($entries.Count -eq 0) { throw "Empty class registration: $($file.FullName)" }
+            $relative = [IO.Path]::GetRelativePath((Get-Location).Path, $file.FullName)
+            Write-Host "$relative : $($entries.Count) registrations"
+            if ($env:EXPECTED_TYPE) {
+              $match = @($entries | Where-Object Class -eq $env:EXPECTED_TYPE)
+              if ($match.Count -ne 1 -or $match[0].Server -ne $env:EXPECTED_DLL) { throw "Incorrect or missing registration of $env:EXPECTED_TYPE in $relative : $($match | ConvertTo-Json -Compress)" }
+              Write-Host "VERIFIED $env:EXPECTED_TYPE -> $env:EXPECTED_DLL"
+            }
+            if (@($entries | Where-Object Class -eq 'Microsoft.UI.Xaml.Controls.ItemContainerGenerator').Count -ne 0) { throw 'Framework-only ItemContainerGenerator incorrectly registered' }
+            foreach ($known in @('Microsoft.UI.Xaml.Controls.Button','Microsoft.UI.Xaml.Media.Animation.Transition')) {
+              if (@($entries | Where-Object { $_.Class -eq $known -and $_.Server -eq 'Microsoft.UI.Xaml.dll' }).Count -ne 1) { throw "Existing registration changed: $known" }
+            }
+            $entries | ForEach-Object { "$relative|$($_.Server)|$($_.Class)" }
+          }
+          $rows | Sort-Object -Unique | Set-Content registration-evidence/registrations.txt
+          "Verified $env:EXPECTED_TYPE $env:EXPECTED_DLL across $($files.Count) manifests" | Add-Content $env:GITHUB_STEP_SUMMARY
+
