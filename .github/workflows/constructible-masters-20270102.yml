@@ -1,0 +1,139 @@
+name: Regenerate IsConstructible regression masters
+
+on:
+  push:
+    branches:
+      - automation/constructible-masters-20270102
+
+permissions:
+  contents: write
+
+concurrency:
+  group: constructible-11823
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    runs-on: windows-2025
+    timeout-minutes: 300
+    env:
+      TARGET_BRANCH: fix/constructiable
+      TARGET_SHA: b0e2a3e7b526fc1bd598bb9e1328fc14490fa3be
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      CL: /MP2
+    steps:
+      - name: Checkout isolated regression-only upgrade (no automation files)
+        uses: actions/checkout@v5
+        with:
+          ref: b0e2a3e7b526fc1bd598bb9e1328fc14490fa3be
+          fetch-depth: 1
+          show-progress: false
+
+      - name: Prepare build directories
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -PropertyType DWord -Force | Out-Null
+          git config core.longpaths true
+          if ($LASTEXITCODE -ne 0) { throw 'git config failed' }
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\xamlcompiler-binlogs" | Out-Null
+      - name: Build, regenerate and compare Debug masters
+        shell: cmd
+        run: |
+          call init.cmd x64chk /nopgo
+          if errorlevel 1 exit /b 1
+          rem Bootstrap compiler props/targets before loading projects that import them.
+          msbuild XamlCompilerPrerequisites.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\prerequisites-chk.binlog"
+          if errorlevel 1 exit /b 1
+          if not exist "BuildOutput\packaging\Debug\build\Microsoft.UI.Xaml.Markup.Compiler.props" (
+            echo ERROR: Compiler prerequisites did not stage the required props file.
+            exit /b 1
+          )
+          msbuild src\XamlCompiler\XamlCompiler.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\compiler-chk.binlog"
+          if errorlevel 1 exit /b 1
+          rem Follow Build.cmd product ordering: stage the full WinUI package before test restore.
+          msbuild Microsoft.UI.Xaml-Product.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\product-chk.binlog"
+          if errorlevel 1 exit /b 1
+          msbuild controls\dev\dll\Microsoft.UI.Xaml.Controls.vcxproj /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\controls-chk.binlog"
+          if errorlevel 1 exit /b 1
+          set "NUGET_PACKAGES="
+          call pack.component.cmd /version 3.0.0-dev
+          if errorlevel 1 exit /b 1
+          if not exist "PackageStore\Microsoft.WindowsAppSDK.WinUI.3.0.0-dev.nupkg" (
+            echo ERROR: Local WinUI component package was not produced.
+            exit /b 1
+          )
+          msbuild src\XamlCompiler\XamlCompilerTests.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Debug /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\tests-chk.binlog"
+          if errorlevel 1 exit /b 1
+          call src\XamlCompiler\copynewmasters.cmd
+          if errorlevel 1 exit /b 1
+          call src\XamlCompiler\runtests.cmd /TestCaseFilter:"FullyQualifiedName~CodegenTests"
+          if errorlevel 1 exit /b 1
+
+      - name: Build, regenerate and compare Release masters
+        shell: cmd
+        run: |
+          call init.cmd x64fre /nopgo
+          if errorlevel 1 exit /b 1
+          rem Bootstrap compiler props/targets before loading projects that import them.
+          msbuild XamlCompilerPrerequisites.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\prerequisites-fre.binlog"
+          if errorlevel 1 exit /b 1
+          if not exist "BuildOutput\packaging\Release\build\Microsoft.UI.Xaml.Markup.Compiler.props" (
+            echo ERROR: Compiler prerequisites did not stage the required props file.
+            exit /b 1
+          )
+          msbuild src\XamlCompiler\XamlCompiler.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\compiler-fre.binlog"
+          if errorlevel 1 exit /b 1
+          rem Follow Build.cmd product ordering: stage the full WinUI package before test restore.
+          msbuild Microsoft.UI.Xaml-Product.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\product-fre.binlog"
+          if errorlevel 1 exit /b 1
+          msbuild controls\dev\dll\Microsoft.UI.Xaml.Controls.vcxproj /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\controls-fre.binlog"
+          if errorlevel 1 exit /b 1
+          set "NUGET_PACKAGES="
+          call pack.component.cmd /version 3.0.0-dev
+          if errorlevel 1 exit /b 1
+          if not exist "PackageStore\Microsoft.WindowsAppSDK.WinUI.3.0.0-dev.nupkg" (
+            echo ERROR: Local WinUI component package was not produced.
+            exit /b 1
+          )
+          msbuild src\XamlCompiler\XamlCompilerTests.sln /restore /m:2 /p:Platform=x64 /p:Configuration=Release /bl:"%RUNNER_TEMP%\xamlcompiler-binlogs\tests-fre.binlog"
+          if errorlevel 1 exit /b 1
+          call src\XamlCompiler\copynewmasters.cmd
+          if errorlevel 1 exit /b 1
+          call src\XamlCompiler\runtests.cmd /TestCaseFilter:"FullyQualifiedName~CodegenTests"
+          if errorlevel 1 exit /b 1
+
+      - name: Verify only IsConstructible changed in generated C++ masters
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'src/XamlCompiler/TestMasters'
+          $files = @(git ls-files $root | Where-Object { $_ -match '/XamlTypeInfo\.Impl\.g\.cpp$' })
+          $count = 0
+          foreach ($path in $files) {
+            $original = (git show "HEAD:$path") -join [Environment]::NewLine
+            $actual = (Get-Content -LiteralPath $path) -join [Environment]::NewLine
+            if ($original -notmatch 'XamlSystemBaseType::IsConstructible\(\) const\s*\{\s*throw ::winrt::hresult_not_implemented \{\};') { continue }
+            $diff = @(git diff --no-color --unified=0 -- $path | Where-Object { $_ -match '^[+-]' -and $_ -notmatch '^(\+\+\+|---)' })
+            if ($actual -notmatch 'XamlSystemBaseType::IsConstructible\(\) const\s*\{\s*return false;\s*\}' -or $diff.Count -ne 2 -or $diff[0] -notmatch '^-\s*throw ::winrt::hresult_not_implemented \{\};\s*$' -or $diff[1] -notmatch '^\+\s*return false;\s*$') { throw "Unexpected generator diff for $path" }
+            git add -- $path
+            if ($LASTEXITCODE) { throw "Cannot stage $path" }
+            $count++
+          }
+          if (!$count) { throw 'No affected baselines found' }
+          $staged = @(git diff --cached --name-only)
+          if ($staged.Count -ne $count) { throw 'Unexpected staged files' }
+          git fetch --no-tags origin "refs/heads/$env:TARGET_BRANCH"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read target branch' }
+          if ((git rev-parse FETCH_HEAD).Trim() -ne $env:TARGET_SHA) { throw 'Test branch moved; refusing to push stale output' }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Regenerate XamlCompiler TestMasters for XamlSystemBaseType::IsConstructible'
+          if ($LASTEXITCODE -ne 0) { throw 'git commit failed' }
+          git push origin "HEAD:refs/heads/$env:TARGET_BRANCH"
+          if ($LASTEXITCODE -ne 0) { throw 'git push failed' }
+          $sha = (git rev-parse HEAD).Trim()
+          "Committed $($staged.Count) generated baseline files: $sha" | Add-Content $env:GITHUB_STEP_SUMMARY
+
+
